@@ -50,7 +50,7 @@ tests, which stub them out. `libraries/Time` is a submodule of the monorepo at `
 `git submodule update --init`. `libraries/QNEthernet` is a `git subtree` of HedgeHawk's
 `ieee1588-2-fix` with the three commits this library needs on top of it, so upstream's history is
 this repository's history and there is no remote to initialise. Do not replace the directory to
-"update" it: `git subtree pull --prefix packages/t41-ptp-fork/libraries/QNEthernet
+"update" it: `git subtree pull --prefix libraries/QNEthernet
 https://github.com/HedgeHawk/QNEthernet.git ieee1588-2-fix` is what keeps the three commits. There was a `packages/QNEthernet` in this monorepo too, byte-identical and
 consumed by nobody; it is gone.
 
