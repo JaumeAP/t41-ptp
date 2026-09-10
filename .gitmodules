@@ -1,0 +1,7 @@
+# TimeLib, upstream's own code with a repository that serves it, so it is a
+# checkout rather than a copy. QNEthernet beside it is a git subtree instead:
+# HedgeHawk's ieee1588-2-fix plus three commits made here, a combination no
+# repository serves, so there is nothing to point at.
+[submodule "libraries/Time"]
+	path = libraries/Time
+	url = https://github.com/PaulStoffregen/Time.git
