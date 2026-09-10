@@ -74,6 +74,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     return 0;
 }
 
+// The driver below is AES67::Testing::runFuzzDriver in the monorepo's
+// aes67-profiles package, written out again here on purpose: this package is
+// a repository of its own and builds with nothing beside it, so it cannot
+// include a header from a package that is not there. Keep the two in step by
+// hand, or not at all -- what they share is thirty lines of mutation loop.
 #ifndef FUZZ_LIBFUZZER
 namespace {
 
