@@ -12,7 +12,8 @@ CXX ?= c++
 # board's compiler sees narrowings this one does not: long is 32 bits there
 # and 64 here. Keeping the host build clean under them is what stops a
 # truncation from reaching the Teensy unnoticed.
-CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -O0 -g -I stubs -I ../src
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -O0 -g -I stubs -I ../src \
+            -DAES67_DELAY_REQ_FIXTURE='"fixtures/aes67-delayreq.txt"'
 
 # Set by CI to -Werror. A warning that only appears on another compiler
 # should fail there, not be argued about later.
@@ -26,9 +27,9 @@ SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp ../src/ptp/ptp-disciplin
       ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
       ../src/ptp/ptp-servo.cpp ../src/ptp/l2ptp.cpp ../src/ptp/l3ptp.cpp \
       stubs/stubs.cpp ptp_messages.cpp test_ptp_base.cpp test_transport.cpp \
-      test_servo.cpp test_main.cpp
+      test_servo.cpp test_aes67_interop.cpp test_main.cpp
 
-.PHONY: tidy cppcheck fuzz fuzz-libfuzzer coverage all run board clean
+.PHONY: tidy cppcheck fuzz fuzz-libfuzzer coverage all run board clean fixture
 
 # First target in the file, and it has to stay first: make takes the first
 # rule as the default goal, and .PHONY does not change that. When the tidy
@@ -39,6 +40,24 @@ all: run
 
 run: $(BIN)
 	./$(BIN)
+
+# The grandmaster traffic this library emits, written out for another
+# implementation to replay: the AES67 driver's PTP slave is fed these exact
+# bytes by Tests/TestPTPT41Interop.cpp. Regenerate after any change to what
+# goes on the wire, and commit the result -- the driver's test reads the file,
+# not this program.
+FIXTURE_SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp \
+              ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-parse.cpp \
+              ../src/ptp/ptp-send.cpp ../src/ptp/ptp-servo.cpp \
+              stubs/stubs.cpp ptp_messages.cpp gen_interop_fixture.cpp
+
+fixtures/t41-master.txt: $(FIXTURE_SRC) $(HDR)
+	@mkdir -p fixtures
+	$(CXX) $(CXXFLAGS) $(EXTRA_CXXFLAGS) -o gen-interop-fixture $(FIXTURE_SRC)
+	./gen-interop-fixture > $@
+	@rm -f gen-interop-fixture
+
+fixture: fixtures/t41-master.txt
 
 # clang-tidy over the library sources, with the same flags and stubs the host
 # build uses, so no compile database is needed. The checks are the .clang-tidy
@@ -141,4 +160,5 @@ board: ../ci/src/main.cpp
 clean:
 	rm -rf $(BIN) $(BIN).dSYM ../ci/src/main.cpp ../ci/.pio \
 	  t41-ptp-fuzz t41-ptp-fuzz.dSYM t41-ptp-fuzz-guided t41-ptp-fuzz-guided.dSYM \
-	  t41-ptp-coverage t41-ptp-coverage.dSYM coverage *.gcda *.gcno *.gcov
+	  t41-ptp-coverage t41-ptp-coverage.dSYM coverage *.gcda *.gcno *.gcov \
+	  gen-interop-fixture gen-interop-fixture.dSYM
