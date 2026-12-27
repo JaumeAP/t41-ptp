@@ -22,8 +22,8 @@
 // loop ends up carrying.
 constexpr uint16_t MAX_STEPS_REMOVED = 255;
 
-// What an Announce says about the clock behind it. The fields the
-// dataset comparison of 1588 needs, in the order it compares them.
+// What an Announce says about the clock behind it: the fields the
+// dataset comparison of 1588 needs.
 struct MasterDataset
 {
     uint8_t priority1 = 255;
