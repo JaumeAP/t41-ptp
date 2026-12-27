@@ -1,2 +1,4 @@
 t41-ptp-test
 t41-ptp-test.dSYM/
+t41-ptp-test-driver.o
+t41-ptp-test-lwip.o

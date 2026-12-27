@@ -1,6 +1,6 @@
-# Host unit tests for src/ptp. Nothing here runs on the
-# Teensy: stubs/ replaces Arduino, QNEthernet and TimeLib so the file
-# compiles and runs on the development machine.
+# Host unit tests for src/ptp and for QNEthernet's Ethernet driver. Nothing
+# here runs on the Teensy: for src/ptp, stubs/ replaces Arduino, QNEthernet and
+# TimeLib; for the driver, lwip_t41.c, driver/ replaces the registers.
 #
 #   make        build and run
 #   make board  compile the example for the Teensy 4.1 (needs PlatformIO
@@ -27,7 +27,15 @@ SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp ../src/ptp/ptp-disciplin
       ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
       ../src/ptp/ptp-servo.cpp ../src/ptp/l2ptp.cpp ../src/ptp/l3ptp.cpp \
       stubs/stubs.cpp ptp_messages.cpp test_ptp_base.cpp test_transport.cpp \
-      test_servo.cpp test_aes67_interop.cpp test_main.cpp
+      test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
+
+# The Ethernet driver itself, on the fake registers of driver/. It is C, and
+# written for 32 bits and another compiler's warnings, so it has its own rule;
+# -isystem keeps the warnings to what driver/ holds.
+QNE = ../libraries/QNEthernet/src
+DRIVER_FLAGS = -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O0 -g \
+               -DARDUINO_TEENSY41 -DLWIP_STATS=0 -I driver -isystem $(QNE)
+DRIVER_OBJ = $(BIN)-driver.o $(BIN)-lwip.o
 
 .PHONY: tidy cppcheck fuzz fuzz-libfuzzer coverage all run board clean fixture
 
@@ -120,9 +128,9 @@ fuzz-libfuzzer:
 # to look at when deciding what to test next, and a threshold nobody chose is a
 # number people learn to ignore.
 GCOV ?= $(if $(shell command -v xcrun),xcrun llvm-cov gcov,gcov)
-coverage:
+coverage: $(DRIVER_OBJ)
 	@rm -rf coverage && mkdir -p coverage
-	$(CXX) $(CXXFLAGS) --coverage -o t41-ptp-coverage $(SRC)
+	$(CXX) $(CXXFLAGS) --coverage -o t41-ptp-coverage $(SRC) $(DRIVER_OBJ)
 	./t41-ptp-coverage > /dev/null
 	@$(GCOV) *.gcda > /dev/null 2>&1 || true
 	@mv -f *.gcov coverage/ 2> /dev/null || true
@@ -137,11 +145,19 @@ coverage:
 	@rm -f t41-ptp-coverage *.gcda *.gcno
 
 HDR = stubs/Arduino.h stubs/QNEthernet.h stubs/TimeLib.h stubs/stub_state.h \
-      ptp_messages.h test_harness.h \
+      ptp_messages.h test_harness.h driver/lwip_t41_host.h $(QNE)/internal/ieee1588_seconds.h \
       ../src/ptp/ptp-base.h ../src/ptp/ptp-servo.h ../src/ptp/l2ptp.h ../src/ptp/l3ptp.h
 
-$(BIN): $(SRC) $(HDR)
-	$(CXX) $(CXXFLAGS) $(EXTRA_CXXFLAGS) -o $@ $(SRC)
+$(BIN): $(SRC) $(HDR) $(DRIVER_OBJ)
+	$(CXX) $(CXXFLAGS) $(EXTRA_CXXFLAGS) -o $@ $(SRC) $(DRIVER_OBJ)
+
+$(BIN)-driver.o: driver/lwip_t41_host.c driver/lwip_t41_host.h driver/core_pins.h \
+                 driver/pgmspace.h driver/util/atomic.h $(QNE)/lwip_t41.c $(QNE)/lwip_t41.h \
+                 $(QNE)/internal/ieee1588_seconds.h
+	$(CC) $(DRIVER_FLAGS) $(EXTRA_CXXFLAGS) -c -o $@ $<
+
+$(BIN)-lwip.o: driver/lwip_none.c
+	$(CC) $(DRIVER_FLAGS) $(EXTRA_CXXFLAGS) -c -o $@ $<
 
 # The same build CI runs: a change that only compiles against the host
 # stubs cannot pass unnoticed. An .ino gets its prototypes from the
@@ -158,7 +174,7 @@ board: ../ci/src/main.cpp
 	  cat $<; } > $@
 
 clean:
-	rm -rf $(BIN) $(BIN).dSYM ../ci/src/main.cpp ../ci/.pio \
+	rm -rf $(BIN) $(BIN).dSYM $(DRIVER_OBJ) ../ci/src/main.cpp ../ci/.pio \
 	  t41-ptp-fuzz t41-ptp-fuzz.dSYM t41-ptp-fuzz-guided t41-ptp-fuzz-guided.dSYM \
 	  t41-ptp-coverage t41-ptp-coverage.dSYM coverage *.gcda *.gcno *.gcov \
 	  gen-interop-fixture gen-interop-fixture.dSYM

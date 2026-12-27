@@ -18,6 +18,7 @@
 #include <math.h>
 #include <util/atomic.h>
 
+#include "internal/ieee1588_seconds.h"
 #include "lwip/err.h"
 #include "lwip/etharp.h"
 #include "lwip/init.h"
@@ -376,6 +377,14 @@ static void t41_low_level_init() {
   isInitialized = true;
 }
 
+// Completes a frame's timestamp: the hardware gives nanoseconds only, and the
+// second is that of the timer unless it has wrapped since.
+static void timestamp_from_ns(uint32_t stampNs, struct timespec *t) {
+  enet_ieee1588_read_timer(t);
+  t->tv_sec = seconds_of_stamp(t->tv_sec, t->tv_nsec, stampNs);
+  t->tv_nsec = stampNs;
+}
+
 static struct pbuf *t41_low_level_input(volatile enetbufferdesc_t *bdPtr) {
   const u16_t err_mask = kEnetRxBdTrunc |
                          kEnetRxBdOverrun |
@@ -415,12 +424,7 @@ static struct pbuf *t41_low_level_input(volatile enetbufferdesc_t *bdPtr) {
       pbuf_take(p, bdPtr->buffer, p->tot_len);
       p->timestampValid = ((bdPtr->status & kEnetRxBdLast) != 0);
       if (p->timestampValid) {
-        enet_ieee1588_read_timer(&p->timestamp);
-        if ((unsigned long)p->timestamp.tv_nsec < bdPtr->timestamp) {
-          // The timer has wrapped around
-          p->timestamp.tv_sec--;
-        }
-        p->timestamp.tv_nsec = bdPtr->timestamp;
+        timestamp_from_ns(bdPtr->timestamp, &p->timestamp);
       }
       LINK_STATS_INC(link.recv);
     } else {
@@ -456,8 +460,11 @@ static inline void update_bufdesc(volatile enetbufferdesc_t *bdPtr,
                   kEnetTxBdLast |
                   kEnetTxBdReady;
 
-  hasTxTimestamp = false;  // The timestamp isn't yet available
   if (doTimestampNext) {
+    // The timestamp isn't yet available, and one still unread is not this
+    // frame's. Only here: cleared for every frame, anything sent between a PTP
+    // Sync and the reading of its timestamp left that Sync with no Follow_Up
+    hasTxTimestamp = false;
     doTimestampNext = false;
     bdPtr->extend1 |= kEnetTxBdTimestamp;
   } else {
@@ -540,10 +547,18 @@ void enet_isr() {
   }
 
   if ((ENET_EIR & ENET_EIR_TS_AVAIL) != 0) {
+    // The register is valid only while the event is set: read, then clear
+    uint32_t stampNs = ENET_ATSTMP;
     ENET_EIR = ENET_EIR_TS_AVAIL;
+    // The counted seconds are those of now and not of when the frame left. A
+    // frame that left just before the second and was serviced just after it
+    // went out with the new second and the old nanoseconds: a PTP Follow_Up
+    // exactly one second late, which a slave steps its clock to
+    struct timespec t;
+    timestamp_from_ns(stampNs, &t);
+    txTimestamp.tv_sec = t.tv_sec;
+    txTimestamp.tv_nsec = t.tv_nsec;
     hasTxTimestamp = true;
-    txTimestamp.tv_sec = ieee1588Seconds;
-    txTimestamp.tv_nsec = ENET_ATSTMP;
   }
 
   if (ENET_EIR & ENET_EIR_RXF) {
@@ -974,25 +989,42 @@ bool enet_ieee1588_is_enabled() {
   return ((ENET_ATCR & ENET_ATCR_EN) != 0);
 }
 
+// How long to wait for the timer to have taken a write and raised the event of
+// a wrap. The manual gives no figure for either. NXP's driver allows 6 cycles
+// of the timer's clock for a capture on the parts where it cannot be polled;
+// this is 25 of them, 40 ns each.
+#define TIMER_SETTLE_NS 1000
+
+// Captures the timer and returns its nanoseconds. To be called with interrupts
+// off.
+static uint32_t capture_timer() {
+  ENET_ATCR |= ENET_ATCR_CAPTURE;
+  while ((ENET_ATCR & ENET_ATCR_CAPTURE) != 0) {
+    // Wait for bit to clear
+  }
+  return ENET_ATVR;
+}
+
 bool enet_ieee1588_read_timer(struct timespec *t) {
   if (t == NULL) {
     return false;
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    t->tv_sec = ieee1588Seconds;
-
-    ENET_ATCR |= ENET_ATCR_CAPTURE;
-    while ((ENET_ATCR & ENET_ATCR_CAPTURE) != 0) {
-      // Wait for bit to clear
-    }
-    t->tv_nsec = ENET_ATVR;
+    uint32_t ns = capture_timer();
 
     // The timer could have wrapped while we were doing stuff
     // Leave the interrupt set so that our internal timer will catch it
-    if ((ENET_EIR & ENET_EIR_TS_TIMER) != 0) {
+    //
+    // It could also have wrapped after the capture, and then the nanoseconds
+    // are from before: adding the second regardless gave a time one second
+    // late. Only a reading low in its second is from after the wrap
+    bool wrapPending = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
+    t->tv_sec = ieee1588Seconds;
+    if (wrapPending && ns < NANOSECONDS_PER_SECOND / 2) {
       t->tv_sec++;
     }
+    t->tv_nsec = ns;
   }
 
   return true;
@@ -1004,8 +1036,32 @@ bool enet_ieee1588_write_timer(const struct timespec *t) {
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    ieee1588Seconds = t->tv_sec;
-    ENET_ATVR = t->tv_nsec;
+    // A wrap of the old time still waiting for its interrupt was counted on
+    // top of the seconds written here, and the clock stayed one second ahead.
+    // That one has to be dropped and a wrap of the time written has to count,
+    // but the event does not say which of the two it is. So every event up to
+    // a moment after the write is dropped, and whether the new time had
+    // wrapped by then is seen in the timer itself: it is below what was
+    // written
+    uint32_t ns = t->tv_nsec;
+    ENET_ATVR = ns;
+
+    // The write crosses to the timer's clock, and the manual gives no order
+    // between it and a capture, nor says what a second write does meanwhile:
+    // it is written once, and a finished capture is not taken as proof that it
+    // has landed. The first wait is what covers that, and the event of an old
+    // wrap being raised a little late
+    capture_timer();
+    delayNanoseconds(TIMER_SETTLE_NS);
+    ENET_EIR = ENET_EIR_TS_TIMER;
+
+    // And the second wait, the event of a wrap this capture has seen: with one
+    // waiting the interrupt will count it, and without one it was dropped
+    // above and is counted here. A wrap after the capture has its event ahead
+    bool hasWrapped = (capture_timer() < ns);
+    delayNanoseconds(TIMER_SETTLE_NS);
+    bool willBeCounted = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
+    ieee1588Seconds = t->tv_sec + ((hasWrapped && !willBeCounted) ? 1 : 0);
   }
 
   return true;

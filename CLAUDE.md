@@ -46,12 +46,12 @@ reads workflows from the root of a repository, and this is a package inside one,
 here and the badge it fed pointed at an archived repository.
 
 `libraries/QNEthernet` and `libraries/Time` are required for the board build, not for the host
-tests, which stub them out. `libraries/Time` is a submodule of the monorepo at `a18e50d` and needs
+tests, which stub them out, except for QNEthernet's `lwip_t41.c` and the lwIP headers it includes. `libraries/Time` is a submodule of the monorepo at `a18e50d` and needs
 `git submodule update --init`. `libraries/QNEthernet` is a `git subtree` of HedgeHawk's
-`ieee1588-2-fix` with the three commits this library needs on top of it, so upstream's history is
+`ieee1588-2-fix` with this fork's own commits on top of it, so upstream's history is
 this repository's history and there is no remote to initialise. Do not replace the directory to
 "update" it: `git subtree pull --prefix libraries/QNEthernet
-https://github.com/HedgeHawk/QNEthernet.git ieee1588-2-fix` is what keeps the three commits. There was a `packages/QNEthernet` in this monorepo too, byte-identical and
+https://github.com/HedgeHawk/QNEthernet.git ieee1588-2-fix` is what keeps this fork's own commits. There was a `packages/QNEthernet` in this monorepo too, byte-identical and
 consumed by nobody; it is gone.
 
 ## Architecture
@@ -131,7 +131,8 @@ are builders for raw PTPv2 message bytes used to drive the parser from tests.
 `test/test_ptp_base.cpp` covers message parsers/length guards, the end-to-end and peer-delay
 exchanges, the servo through `PTPBase`, master selection and receipt timeouts;
 `test/test_servo.cpp` covers the servo's decision on its own; `test/test_transport.cpp` covers the
-transports. Over 800 assertions total.
+transports. `test/test_lwip_t41.cpp` runs QNEthernet's `lwip_t41.c` itself on the fake registers of
+`test/driver/`, for its 1588 timestamps. Over 800 assertions total.
 
 When you fix a bug in the library, the convention in this codebase is to also add a regression
 test and a comment at the fix site explaining the defect in concrete terms — not just what
