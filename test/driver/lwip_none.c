@@ -18,10 +18,8 @@ NEVER_CALLED(netif_set_addr)
 NEVER_CALLED(netif_set_default)
 NEVER_CALLED(netif_set_link_down)
 NEVER_CALLED(netif_set_link_up)
-NEVER_CALLED(pbuf_alloc)
 NEVER_CALLED(pbuf_copy_partial)
 NEVER_CALLED(pbuf_free)
-NEVER_CALLED(pbuf_take)
 NEVER_CALLED(sys_check_timeouts)
 
 const unsigned int ip_addr_any = 0;

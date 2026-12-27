@@ -417,10 +417,12 @@ static struct pbuf *t41_low_level_input(volatile enetbufferdesc_t *bdPtr) {
       p->timestampValid = ((bdPtr->status & kEnetRxBdLast) != 0);
       if (p->timestampValid) {
         enet_ieee1588_read_timer(&p->timestamp);
-        if ((unsigned long)p->timestamp.tv_nsec < bdPtr->timestamp) {
-          // The timer has wrapped around
-          p->timestamp.tv_sec--;
-        }
+        // The timer may have wrapped around since. Being behind the timestamp
+        // is not enough to say so: a clock stepped back is too, and that took
+        // a second off
+        p->timestamp.tv_sec =
+            ieee1588_seconds(p->timestamp.tv_sec, p->timestamp.tv_nsec,
+                             bdPtr->timestamp);
         p->timestamp.tv_nsec = bdPtr->timestamp;
       }
       LINK_STATS_INC(link.recv);
@@ -552,8 +554,7 @@ void enet_isr() {
     uint32_t stampNs = ENET_ATSTMP;
     struct timespec now;
     enet_ieee1588_read_timer(&now);
-    txTimestamp.tv_sec =
-        ieee1588_stamp_seconds(now.tv_sec, now.tv_nsec, stampNs);
+    txTimestamp.tv_sec = ieee1588_seconds(now.tv_sec, now.tv_nsec, stampNs);
     txTimestamp.tv_nsec = stampNs;
     hasTxTimestamp = true;
   }
@@ -1003,9 +1004,12 @@ bool enet_ieee1588_read_timer(struct timespec *t) {
     //
     // It could also have wrapped after the capture, and then the nanoseconds
     // are from before: adding the second regardless gave a time one second
-    // late
-    bool wrapPending = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
-    t->tv_sec = ieee1588_reading_seconds(ieee1588Seconds, ns, wrapPending);
+    // late. With a wrap pending, now is the start of the next second or a
+    // little after it
+    t->tv_sec = ieee1588Seconds;
+    if ((ENET_EIR & ENET_EIR_TS_TIMER) != 0) {
+      t->tv_sec = ieee1588_seconds(t->tv_sec + 1, 0, ns);
+    }
     t->tv_nsec = ns;
   }
 

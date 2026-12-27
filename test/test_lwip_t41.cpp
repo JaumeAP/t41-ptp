@@ -23,20 +23,19 @@ constexpr int64_t WRAP = 7 * SECOND;
 void testSecondsAroundTheWrap()
 {
     // Serviced in the same second.
-    CHECK_EQ(ieee1588_stamp_seconds(6, 999999999, 999999999), 6);
-    CHECK_EQ(ieee1588_stamp_seconds(7, 0, 0), 7);
-    CHECK_EQ(ieee1588_stamp_seconds(7, 1, 0), 7);
-    CHECK_EQ(ieee1588_stamp_seconds(7, 5000000, 1), 7);
+    CHECK_EQ(ieee1588_seconds(6, 999999999, 999999999), 6);
+    CHECK_EQ(ieee1588_seconds(7, 0, 0), 7);
+    CHECK_EQ(ieee1588_seconds(7, 1, 0), 7);
+    CHECK_EQ(ieee1588_seconds(7, 5000000, 1), 7);
+    CHECK_EQ(ieee1588_seconds(7, 999999999, 0), 7);
     // Serviced after the wrap.
-    CHECK_EQ(ieee1588_stamp_seconds(7, 0, 999999999), 6);
-    CHECK_EQ(ieee1588_stamp_seconds(7, 5000000, 999999999), 6);
-    CHECK_EQ(ieee1588_stamp_seconds(7, 5000000, 995000000), 6);
-
-    CHECK_EQ(ieee1588_reading_seconds(6, 999999999, false), 6);
-    CHECK_EQ(ieee1588_reading_seconds(6, 999999999, true), 6);
-    CHECK_EQ(ieee1588_reading_seconds(6, 0, true), 7);
-    CHECK_EQ(ieee1588_reading_seconds(6, 5000000, true), 7);
-    CHECK_EQ(ieee1588_reading_seconds(7, 0, false), 7);
+    CHECK_EQ(ieee1588_seconds(7, 0, 999999999), 6);
+    CHECK_EQ(ieee1588_seconds(7, 5000000, 999999999), 6);
+    CHECK_EQ(ieee1588_seconds(7, 5000000, 995000000), 6);
+    // Ahead of the timer with no wrap: up to half a second.
+    CHECK_EQ(ieee1588_seconds(7, 0, 1), 7);
+    CHECK_EQ(ieee1588_seconds(7, 0, 500000000), 7);
+    CHECK_EQ(ieee1588_seconds(7, 0, 500000001), 6);
 }
 
 // One Sync, leaving at a given time and serviced later.
@@ -75,6 +74,44 @@ void testTransmitTimestampKeepsItsSecond()
             CHECK_EQ(stampOf(WRAP + offset, delay, false) - WRAP, offset);
             CHECK_EQ(stampOf(WRAP + offset, delay, true) - WRAP, offset);
         }
+    }
+}
+
+// The receive path, read from loop() and so later than the interrupt.
+void testReceiveTimestampKeepsItsSecond()
+{
+    const int64_t offsets[] = {-5000000, -1, 0, 1, 5000000};
+    const int64_t delays[] = {0, 1, 1000, 20000000, 400000000};
+    for (const int64_t offset : offsets)
+    {
+        for (const int64_t delay : delays)
+        {
+            hostReset(WRAP - 10000000, 0);
+            hostAdvance(WRAP + offset - hostNow());
+            hostFrameArrives();
+            hostAdvance(delay);
+            CHECK_EQ(hostReceive() - WRAP, offset);
+        }
+    }
+}
+
+// The clock stepped back between a frame and the reading of its timestamp:
+// the timer is behind the stamp and has not wrapped. That used to take a
+// second off.
+void testAStepBackIsNotAWrap()
+{
+    const int64_t steps[] = {-1000, -3000, -100000000};
+    for (const int64_t step : steps)
+    {
+        hostReset(WRAP + 200000000, 0);
+        hostQueueFrame(true);
+        hostFrameLeaves();
+        hostFrameArrives();
+        hostAdvance(10);
+        hostOffsetTimer(step);
+        hostInterrupt();
+        CHECK_EQ(hostTakeTimestamp() - WRAP, 200000000);
+        CHECK_EQ(hostReceive() - WRAP, 200000000);
     }
 }
 
@@ -154,6 +191,8 @@ void runLwipT41Tests()
 {
     testSecondsAroundTheWrap();
     testTransmitTimestampKeepsItsSecond();
+    testReceiveTimestampKeepsItsSecond();
+    testAStepBackIsNotAWrap();
     testTheWrapInsideTheInterrupt();
     testTimerReadingAcrossTheWrap();
     testAnotherFrameLeavesTheTimestampWaiting();

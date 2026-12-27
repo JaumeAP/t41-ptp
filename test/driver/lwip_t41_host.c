@@ -13,27 +13,46 @@
 // it writes, which is how a write is told from a read.
 #define EIR_NOT_WRITTEN 1U
 
+// The same for ATVR, which holds less than a second: what it shows when there
+// is no capture to read.
+#define ATVR_NOT_WRITTEN 0xffffffffU
+
 volatile uint32_t hostAtstmp;
 volatile uint32_t hostUnused;
 
 static int64_t now;
+static int64_t timerAhead;  // what writing the timer has moved it by
+static int64_t writtenAt;
 static int64_t accessCost;
 static uint32_t pendingEvents;
+static uint32_t captured;
 static volatile uint32_t eirCell = EIR_NOT_WRITTEN;
 static volatile uint32_t atcrCell;
-static volatile uint32_t atvrCell;
+static volatile uint32_t atvrCell = ATVR_NOT_WRITTEN;
+static uint32_t atvrShown = ATVR_NOT_WRITTEN;
 static int nextToLeave;
 
-static void settleEir(void) {
+static uint32_t timerNs(void) {
+  return (uint32_t)((now + timerAhead) % SECOND_NS);
+}
+
+// Carries out what the driver has written since the last access.
+static void settle(void) {
   if ((eirCell & EIR_NOT_WRITTEN) == 0) {
     pendingEvents &= ~eirCell;
     eirCell = EIR_NOT_WRITTEN;
   }
+  if (atvrCell != atvrShown) {
+    // The nanoseconds change and no event comes of it
+    timerAhead += (int64_t)atvrCell - timerNs();
+    writtenAt = now;
+  }
+  atvrCell = atvrShown = ATVR_NOT_WRITTEN;
 }
 
 void hostAdvance(int64_t ns) {
-  settleEir();
-  if ((now + ns) / SECOND_NS != now / SECOND_NS) {
+  settle();
+  if ((int64_t)timerNs() + ns >= SECOND_NS) {
     pendingEvents |= ENET_EIR_TS_TIMER;
   }
   now += ns;
@@ -48,7 +67,7 @@ volatile uint32_t *hostEir(void) {
 volatile uint32_t *hostAtcr(void) {
   hostAdvance(accessCost);
   if ((atcrCell & ENET_ATCR_CAPTURE) != 0) {
-    atvrCell = (uint32_t)(now % SECOND_NS);
+    captured = timerNs();
   }
   atcrCell &= ~(ENET_ATCR_CAPTURE | ENET_ATCR_RESTART);
   return &atcrCell;
@@ -56,14 +75,20 @@ volatile uint32_t *hostAtcr(void) {
 
 volatile uint32_t *hostAtvr(void) {
   hostAdvance(accessCost);
+  // One capture, one reading: after it, any access is a write
+  atvrCell = atvrShown = captured;
+  captured = ATVR_NOT_WRITTEN;
   return &atvrCell;
 }
 
 void hostReset(int64_t nowNs, int64_t accessNs) {
   now = nowNs;
+  timerAhead = 0;
   accessCost = accessNs;
   pendingEvents = 0;
+  captured = ATVR_NOT_WRITTEN;
   eirCell = EIR_NOT_WRITTEN;
+  atvrCell = atvrShown = ATVR_NOT_WRITTEN;
   ieee1588Seconds = (uint32_t)(nowNs / SECOND_NS);
   doTimestampNext = false;
   hasTxTimestamp = false;
@@ -95,10 +120,30 @@ void hostFrameLeaves(void) {
   nextToLeave = (nextToLeave + 1) % TX_SIZE;
   bd->status &= (uint16_t)~kEnetTxBdReady;
   if ((bd->extend1 & kEnetTxBdTimestamp) != 0) {
-    settleEir();
-    hostAtstmp = (uint32_t)(now % SECOND_NS);
+    settle();
+    hostAtstmp = timerNs();
     pendingEvents |= ENET_EIR_TS_AVAIL;
   }
+}
+
+// The one frame the receive path needs a buffer for.
+static struct pbuf received;
+
+struct pbuf *pbuf_alloc(pbuf_layer layer, u16_t length, pbuf_type type) {
+  memset(&received, 0, sizeof(received));
+  received.tot_len = length;
+  return &received;
+}
+
+err_t pbuf_take(struct pbuf *buf, const void *data, u16_t len) {
+  return ERR_OK;
+}
+
+void hostFrameArrives(void) {
+  settle();
+  rx_ring[0].status = kEnetRxBdLast;
+  rx_ring[0].length = 60;
+  rx_ring[0].timestamp = timerNs();
 }
 
 void hostInterrupt(void) {
@@ -107,6 +152,14 @@ void hostInterrupt(void) {
 
 static int64_t toNs(const struct timespec *t) {
   return (int64_t)t->tv_sec * SECOND_NS + t->tv_nsec;
+}
+
+int64_t hostReceive(void) {
+  return toNs(&t41_low_level_input(&rx_ring[0])->timestamp);
+}
+
+void hostOffsetTimer(int64_t ns) {
+  enet_ieee1588_offset_timer(ns);
 }
 
 int64_t hostReadTimer(void) {

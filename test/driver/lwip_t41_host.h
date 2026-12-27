@@ -20,7 +20,12 @@ void hostAdvance(int64_t ns);
 void hostQueueFrame(bool timestamped);
 void hostFrameLeaves(void);
 
+// A frame comes in now, and the driver takes it: its timestamp.
+void hostFrameArrives(void);
+int64_t hostReceive(void);
+
 void hostInterrupt(void);
+void hostOffsetTimer(int64_t ns);
 int64_t hostReadTimer(void);
 // -1 when there is no timestamp to take.
 int64_t hostTakeTimestamp(void);
