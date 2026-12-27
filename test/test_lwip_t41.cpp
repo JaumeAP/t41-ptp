@@ -25,19 +25,19 @@ constexpr int64_t WRAP = 7 * SECOND;
 void testSecondsAroundTheWrap()
 {
     // Serviced in the same second.
-    CHECK_EQ(ieee1588_seconds(6, 999999999, 999999999), 6);
-    CHECK_EQ(ieee1588_seconds(7, 0, 0), 7);
-    CHECK_EQ(ieee1588_seconds(7, 1, 0), 7);
-    CHECK_EQ(ieee1588_seconds(7, 5000000, 1), 7);
-    CHECK_EQ(ieee1588_seconds(7, 999999999, 0), 7);
+    CHECK_EQ(seconds_of_stamp(6, 999999999, 999999999), 6);
+    CHECK_EQ(seconds_of_stamp(7, 0, 0), 7);
+    CHECK_EQ(seconds_of_stamp(7, 1, 0), 7);
+    CHECK_EQ(seconds_of_stamp(7, 5000000, 1), 7);
+    CHECK_EQ(seconds_of_stamp(7, 999999999, 0), 7);
     // Serviced after the wrap.
-    CHECK_EQ(ieee1588_seconds(7, 0, 999999999), 6);
-    CHECK_EQ(ieee1588_seconds(7, 5000000, 999999999), 6);
-    CHECK_EQ(ieee1588_seconds(7, 5000000, 995000000), 6);
+    CHECK_EQ(seconds_of_stamp(7, 0, 999999999), 6);
+    CHECK_EQ(seconds_of_stamp(7, 5000000, 999999999), 6);
+    CHECK_EQ(seconds_of_stamp(7, 5000000, 995000000), 6);
     // Ahead of the timer with no wrap: up to half a second.
-    CHECK_EQ(ieee1588_seconds(7, 0, 1), 7);
-    CHECK_EQ(ieee1588_seconds(7, 0, 500000000), 7);
-    CHECK_EQ(ieee1588_seconds(7, 0, 500000001), 6);
+    CHECK_EQ(seconds_of_stamp(7, 0, 1), 7);
+    CHECK_EQ(seconds_of_stamp(7, 0, 500000000), 7);
+    CHECK_EQ(seconds_of_stamp(7, 0, 500000001), 6);
 }
 
 // One Sync, leaving at a given time and serviced later.

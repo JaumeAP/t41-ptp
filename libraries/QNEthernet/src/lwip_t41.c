@@ -377,6 +377,14 @@ static void t41_low_level_init() {
   isInitialized = true;
 }
 
+// Completes a frame's timestamp: the hardware gives nanoseconds only, and the
+// second is that of the timer unless it has wrapped since.
+static void timestamp_from_ns(uint32_t stampNs, struct timespec *t) {
+  enet_ieee1588_read_timer(t);
+  t->tv_sec = seconds_of_stamp(t->tv_sec, t->tv_nsec, stampNs);
+  t->tv_nsec = stampNs;
+}
+
 static struct pbuf *t41_low_level_input(volatile enetbufferdesc_t *bdPtr) {
   const u16_t err_mask = kEnetRxBdTrunc |
                          kEnetRxBdOverrun |
@@ -416,14 +424,7 @@ static struct pbuf *t41_low_level_input(volatile enetbufferdesc_t *bdPtr) {
       pbuf_take(p, bdPtr->buffer, p->tot_len);
       p->timestampValid = ((bdPtr->status & kEnetRxBdLast) != 0);
       if (p->timestampValid) {
-        enet_ieee1588_read_timer(&p->timestamp);
-        // The timer may have wrapped around since. Being behind the timestamp
-        // is not enough to say so: a clock stepped back is too, and that took
-        // a second off
-        p->timestamp.tv_sec =
-            ieee1588_seconds(p->timestamp.tv_sec, p->timestamp.tv_nsec,
-                             bdPtr->timestamp);
-        p->timestamp.tv_nsec = bdPtr->timestamp;
+        timestamp_from_ns(bdPtr->timestamp, &p->timestamp);
       }
       LINK_STATS_INC(link.recv);
     } else {
@@ -553,10 +554,10 @@ void enet_isr() {
     // frame that left just before the second and was serviced just after it
     // went out with the new second and the old nanoseconds: a PTP Follow_Up
     // exactly one second late, which a slave steps its clock to
-    struct timespec now;
-    enet_ieee1588_read_timer(&now);
-    txTimestamp.tv_sec = ieee1588_seconds(now.tv_sec, now.tv_nsec, stampNs);
-    txTimestamp.tv_nsec = stampNs;
+    struct timespec t;
+    timestamp_from_ns(stampNs, &t);
+    txTimestamp.tv_sec = t.tv_sec;
+    txTimestamp.tv_nsec = t.tv_nsec;
     hasTxTimestamp = true;
   }
 
@@ -1017,11 +1018,11 @@ bool enet_ieee1588_read_timer(struct timespec *t) {
     //
     // It could also have wrapped after the capture, and then the nanoseconds
     // are from before: adding the second regardless gave a time one second
-    // late. With a wrap pending, now is the start of the next second or a
-    // little after it
+    // late. Only a reading low in its second is from after the wrap
+    bool wrapPending = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
     t->tv_sec = ieee1588Seconds;
-    if ((ENET_EIR & ENET_EIR_TS_TIMER) != 0) {
-      t->tv_sec = ieee1588_seconds(t->tv_sec + 1, 0, ns);
+    if (wrapPending && ns < NANOSECONDS_PER_SECOND / 2) {
+      t->tv_sec++;
     }
     t->tv_nsec = ns;
   }
