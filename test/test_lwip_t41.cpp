@@ -154,6 +154,50 @@ void testTimerReadingAcrossTheWrap()
     }
 }
 
+// Whether the timer reads what was written plus the time gone by since.
+bool timerRunsFrom(int64_t written, int64_t writtenAt)
+{
+    const int64_t before = hostNow();
+    const int64_t reading = hostReadTimer();
+    return reading >= written + (before - writtenAt) &&
+           reading <= written + (hostNow() - writtenAt);
+}
+
+// Writing the timer around the wrap of the old time and, with the last two
+// values, just before a wrap of the new one. The first is no longer anybody's
+// second, and used to be counted on top of the one written; the other is.
+void testWritingTheTimerAcrossTheWrap()
+{
+    const int64_t values[] = {0, 5, 500000000, 999999940, 999999999};
+    for (const int64_t value : values)
+    {
+        const int64_t written = 20 * SECOND + value;
+        for (int64_t offset = -200; offset <= 100; offset++)
+        {
+            // Started before the wrap, so that one already past is waiting.
+            hostReset(WRAP - 200, 10);
+            hostAdvance(200 + offset);
+            const int64_t writtenAt = hostWriteTimer(written);
+            CHECK(timerRunsFrom(written, writtenAt));
+            hostInterrupt();
+            CHECK(timerRunsFrom(written, writtenAt));
+            hostAdvance(1000);
+            hostInterrupt();
+            CHECK(timerRunsFrom(written, writtenAt));
+        }
+    }
+}
+
+// The servo's step, taken with a wrap waiting for its interrupt.
+void testAStepWithAWrapWaiting()
+{
+    hostReset(WRAP - 1, 0);
+    hostAdvance(5001);
+    hostOffsetTimer(-3000);
+    hostInterrupt();
+    CHECK_EQ(hostReadTimer() - WRAP, 2000);
+}
+
 // A frame with no timestamp of its own used to throw away the one waiting to
 // be read, and the Sync before it was left with no Follow_Up.
 void testAnotherFrameLeavesTheTimestampWaiting()
@@ -195,6 +239,8 @@ void runLwipT41Tests()
     testAStepBackIsNotAWrap();
     testTheWrapInsideTheInterrupt();
     testTimerReadingAcrossTheWrap();
+    testWritingTheTimerAcrossTheWrap();
+    testAStepWithAWrapWaiting();
     testAnotherFrameLeavesTheTimestampWaiting();
     testAnUnreadTimestampIsNotTheNextFrames();
 }

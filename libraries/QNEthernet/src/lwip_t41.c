@@ -1022,6 +1022,18 @@ bool enet_ieee1588_write_timer(const struct timespec *t) {
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    // A wrap of the old time still waiting for its interrupt was counted on
+    // top of the seconds written here, and the clock stayed one second ahead.
+    // It has to be dropped, and a wrap of the new time has to be kept, but the
+    // event does not say which of the two it is. Dropping it before the write
+    // misses an old wrap that comes in between, and dropping it after the
+    // write loses a new one when the time written is just short of a second.
+    //
+    // So the timer goes to zero first. From there the next wrap is a second
+    // away: whatever is waiting is old, nothing can come between the clearing
+    // and the write, and any wrap after the write is counted
+    ENET_ATVR = 0;
+    ENET_EIR = ENET_EIR_TS_TIMER;
     ieee1588Seconds = t->tv_sec;
     ENET_ATVR = t->tv_nsec;
   }

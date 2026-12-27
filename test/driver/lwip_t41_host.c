@@ -158,6 +158,13 @@ int64_t hostReceive(void) {
   return toNs(&t41_low_level_input(&rx_ring[0])->timestamp);
 }
 
+int64_t hostWriteTimer(int64_t ns) {
+  const struct timespec t = {ns / SECOND_NS, ns % SECOND_NS};
+  enet_ieee1588_write_timer(&t);
+  settle();
+  return writtenAt;
+}
+
 void hostOffsetTimer(int64_t ns) {
   enet_ieee1588_offset_timer(ns);
 }
