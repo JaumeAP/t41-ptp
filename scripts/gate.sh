@@ -15,7 +15,8 @@
 #
 # The board build needs PlatformIO and downloads a toolchain on first use, so
 # it is opt-in. Without --board the gate is seconds; the host tests stub out
-# Arduino, QNEthernet and TimeLib, which is what lets them run on a Mac at all.
+# Arduino, QNEthernet and TimeLib, and the registers under QNEthernet's
+# lwip_t41.c, which is what lets them run on a Mac at all.
 set -uo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

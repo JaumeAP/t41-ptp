@@ -1,6 +1,6 @@
-# Host unit tests for src/ptp. Nothing here runs on the
-# Teensy: stubs/ replaces Arduino, QNEthernet and TimeLib so the file
-# compiles and runs on the development machine.
+# Host unit tests for src/ptp and for QNEthernet's Ethernet driver. Nothing
+# here runs on the Teensy: for src/ptp, stubs/ replaces Arduino, QNEthernet and
+# TimeLib; for the driver, lwip_t41.c, driver/ replaces the registers.
 #
 #   make        build and run
 #   make board  compile the example for the Teensy 4.1 (needs PlatformIO
