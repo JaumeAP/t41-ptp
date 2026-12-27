@@ -46,13 +46,62 @@ struct MasterDataset
 // rather than rely on the comparison rejecting it.
 constexpr uint8_t PTP_CLOCK_CLASS_SLAVE_ONLY = 255;
 
+// Whether two datasets name the same grandmaster.
+inline bool sameGrandmaster(const MasterDataset &a, const MasterDataset &b)
+{
+    for (int i = 0; i < 8; i++)
+    {
+        if (a.grandmasterIdentity[i] != b.grandmasterIdentity[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Which of two paths to one grandmaster is the better (IEEE 1588-2008
+// §9.3.4, Figure 28): the shorter way through the network wins, and a tie
+// there is broken by the port that spoke.
+inline bool isBetterPath(const MasterDataset &candidate, const MasterDataset &current)
+{
+    if (candidate.stepsRemoved != current.stepsRemoved)
+    {
+        return candidate.stepsRemoved < current.stepsRemoved;
+    }
+    for (int i = 0; i < 10; i++)
+    {
+        if (candidate.portIdentity[i] != current.portIdentity[i])
+        {
+            return candidate.portIdentity[i] < current.portIdentity[i];
+        }
+    }
+    return false;
+}
+
 // Whether the candidate is the better master of the two (IEEE 1588-2008
-// Figure 27/28, §9.3.2.5). Lower wins at every step; a tie on every quality
-// field falls through to comparing grandmasterIdentity, then stepsRemoved,
-// then the sending port -- arbitrary, but the same rule at both ends, so two
-// clocks can never each conclude they are the better one.
+// §9.3.4, Figures 27 and 28). Lower wins at every step; a tie on every
+// quality field falls through to comparing grandmasterIdentity -- arbitrary,
+// but the same rule at both ends, so two clocks can never each conclude they
+// are the better one.
+//
+// The grandmaster identities are compared for equality before anything else,
+// which is where Figure 27 starts. The priorities and the quality belong to
+// the grandmaster, so two datasets of one grandmaster that differ in them are
+// two readings of the same clock at different moments: one path has relayed
+// its change already and the other has not. Comparing them chose the path
+// with the older news -- a grandmaster that lost its reference stayed
+// followed at its old clockClass through whichever port was last to say so,
+// however many steps further away.
+//
+// The caller has to have replaced the dataset of the port it already follows
+// with that port's newest Announce (see sameSource below) rather than ask
+// here whether it is better than itself: it never is.
 inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &current)
 {
+    if (sameGrandmaster(candidate, current))
+    {
+        return isBetterPath(candidate, current);
+    }
     if (candidate.priority1 != current.priority1)
     {
         return candidate.priority1 < current.priority1;
@@ -78,19 +127,6 @@ inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &
         if (candidate.grandmasterIdentity[i] != current.grandmasterIdentity[i])
         {
             return candidate.grandmasterIdentity[i] < current.grandmasterIdentity[i];
-        }
-    }
-    // Same grandmaster, reached two ways: the shorter way through the
-    // network wins, and a tie there is broken by the port that spoke.
-    if (candidate.stepsRemoved != current.stepsRemoved)
-    {
-        return candidate.stepsRemoved < current.stepsRemoved;
-    }
-    for (int i = 0; i < 10; i++)
-    {
-        if (candidate.portIdentity[i] != current.portIdentity[i])
-        {
-            return candidate.portIdentity[i] < current.portIdentity[i];
         }
     }
     return false;
