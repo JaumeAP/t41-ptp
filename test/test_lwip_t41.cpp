@@ -12,6 +12,8 @@
 #include "test_harness.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <initializer_list>
 
 namespace
 {
@@ -163,27 +165,56 @@ bool timerRunsFrom(int64_t written, int64_t writtenAt)
            reading <= written + (hostNow() - writtenAt);
 }
 
-// Writing the timer around the wrap of the old time and, with the last two
-// values, just before a wrap of the new one. The first is no longer anybody's
-// second, and used to be counted on top of the one written; the other is.
+// One write, begun `offset` from the wrap of the old time.
+bool writeHolds(int64_t written, int64_t offset, int64_t landing, bool ignores, int64_t lag)
+{
+    // Started before the wrap, so that one already past is waiting.
+    hostReset(WRAP - 600, 10);
+    hostTimerIs(landing, ignores, lag);
+    hostAdvance(600 + offset);
+    const int64_t writtenAt = hostWriteTimer(written);
+    // A reading between a wrap and its event is wrong by itself: with the
+    // event late, only what the write leaves behind is looked at.
+    bool holds = lag != 0 || timerRunsFrom(written, writtenAt);
+    hostInterrupt();
+    holds = holds && (lag != 0 || timerRunsFrom(written, writtenAt));
+    hostAdvance(3000);
+    hostInterrupt();
+    return holds && timerRunsFrom(written, writtenAt);
+}
+
+// Writing the timer around the wrap of the old time and up to a wrap of the
+// new one, however long the write takes to land and the event to come. The
+// first wrap is no longer anybody's second, and used to be counted on top of
+// the one written; the other is.
 void testWritingTheTimerAcrossTheWrap()
 {
-    const int64_t values[] = {0, 5, 500000000, 999999940, 999999999};
-    for (const int64_t value : values)
+    const int64_t landings[] = {0, 40, 120, 240};
+    const int64_t lags[] = {0, 40, 240};
+    for (const int64_t landing : landings)
     {
-        const int64_t written = 20 * SECOND + value;
-        for (int64_t offset = -200; offset <= 100; offset++)
+        for (const bool ignores : {false, true})
         {
-            // Started before the wrap, so that one already past is waiting.
-            hostReset(WRAP - 200, 10);
-            hostAdvance(200 + offset);
-            const int64_t writtenAt = hostWriteTimer(written);
-            CHECK(timerRunsFrom(written, writtenAt));
-            hostInterrupt();
-            CHECK(timerRunsFrom(written, writtenAt));
-            hostAdvance(1000);
-            hostInterrupt();
-            CHECK(timerRunsFrom(written, writtenAt));
+            for (const int64_t lag : lags)
+            {
+                int wrong = 0;
+                for (int64_t offset = -600; offset <= 100; offset += 20)
+                {
+                    wrong += !writeHolds(20 * SECOND, offset, landing, ignores, lag);
+                    wrong += !writeHolds(20 * SECOND + 300000000, offset, landing, ignores, lag);
+                    for (int64_t before = 1; before <= 3000; before += 10)
+                    {
+                        wrong += !writeHolds(21 * SECOND - before, offset, landing, ignores, lag);
+                    }
+                }
+                CHECK_EQ(wrong, 0);
+                if (wrong != 0)
+                {
+                    std::printf("  landing %lld ns, %s, event %lld ns late\n", (long long)landing,
+                                ignores ? "second write ignored" : "second write taken",
+                                (long long)lag);
+                }
+            }
         }
     }
 }
@@ -193,9 +224,10 @@ void testAStepWithAWrapWaiting()
 {
     hostReset(WRAP - 1, 0);
     hostAdvance(5001);
+    const int64_t before = hostNow();
     hostOffsetTimer(-3000);
     hostInterrupt();
-    CHECK_EQ(hostReadTimer() - WRAP, 2000);
+    CHECK_EQ(hostReadTimer() - WRAP, 2000 + (hostNow() - before));
 }
 
 // A frame with no timestamp of its own used to throw away the one waiting to

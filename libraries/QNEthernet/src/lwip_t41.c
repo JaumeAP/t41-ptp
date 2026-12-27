@@ -546,12 +546,13 @@ void enet_isr() {
   }
 
   if ((ENET_EIR & ENET_EIR_TS_AVAIL) != 0) {
+    // The register is valid only while the event is set: read, then clear
+    uint32_t stampNs = ENET_ATSTMP;
     ENET_EIR = ENET_EIR_TS_AVAIL;
     // The counted seconds are those of now and not of when the frame left. A
     // frame that left just before the second and was serviced just after it
     // went out with the new second and the old nanoseconds: a PTP Follow_Up
     // exactly one second late, which a slave steps its clock to
-    uint32_t stampNs = ENET_ATSTMP;
     struct timespec now;
     enet_ieee1588_read_timer(&now);
     txTimestamp.tv_sec = ieee1588_seconds(now.tv_sec, now.tv_nsec, stampNs);
@@ -987,17 +988,29 @@ bool enet_ieee1588_is_enabled() {
   return ((ENET_ATCR & ENET_ATCR_EN) != 0);
 }
 
+// How long to wait for the timer to have taken a write and raised the event of
+// a wrap. The manual gives no figure for either. NXP's driver allows 6 cycles
+// of the timer's clock for a capture on the parts where it cannot be polled;
+// this is 25 of them, 40 ns each.
+#define TIMER_SETTLE_NS 1000
+
+// Captures the timer and returns its nanoseconds. To be called with interrupts
+// off.
+static uint32_t capture_timer() {
+  ENET_ATCR |= ENET_ATCR_CAPTURE;
+  while ((ENET_ATCR & ENET_ATCR_CAPTURE) != 0) {
+    // Wait for bit to clear
+  }
+  return ENET_ATVR;
+}
+
 bool enet_ieee1588_read_timer(struct timespec *t) {
   if (t == NULL) {
     return false;
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    ENET_ATCR |= ENET_ATCR_CAPTURE;
-    while ((ENET_ATCR & ENET_ATCR_CAPTURE) != 0) {
-      // Wait for bit to clear
-    }
-    uint32_t ns = ENET_ATVR;
+    uint32_t ns = capture_timer();
 
     // The timer could have wrapped while we were doing stuff
     // Leave the interrupt set so that our internal timer will catch it
@@ -1024,18 +1037,30 @@ bool enet_ieee1588_write_timer(const struct timespec *t) {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     // A wrap of the old time still waiting for its interrupt was counted on
     // top of the seconds written here, and the clock stayed one second ahead.
-    // It has to be dropped, and a wrap of the new time has to be kept, but the
-    // event does not say which of the two it is. Dropping it before the write
-    // misses an old wrap that comes in between, and dropping it after the
-    // write loses a new one when the time written is just short of a second.
-    //
-    // So the timer goes to zero first. From there the next wrap is a second
-    // away: whatever is waiting is old, nothing can come between the clearing
-    // and the write, and any wrap after the write is counted
-    ENET_ATVR = 0;
+    // That one has to be dropped and a wrap of the time written has to count,
+    // but the event does not say which of the two it is. So every event up to
+    // a moment after the write is dropped, and whether the new time had
+    // wrapped by then is seen in the timer itself: it is below what was
+    // written
+    uint32_t ns = t->tv_nsec;
+    ENET_ATVR = ns;
+
+    // The write crosses to the timer's clock, and the manual gives no order
+    // between it and a capture, nor says what a second write does meanwhile:
+    // it is written once, and a finished capture is not taken as proof that it
+    // has landed. The first wait is what covers that, and the event of an old
+    // wrap being raised a little late
+    capture_timer();
+    delayNanoseconds(TIMER_SETTLE_NS);
     ENET_EIR = ENET_EIR_TS_TIMER;
-    ieee1588Seconds = t->tv_sec;
-    ENET_ATVR = t->tv_nsec;
+
+    // And the second wait, the event of a wrap this capture has seen: with one
+    // waiting the interrupt will count it, and without one it was dropped
+    // above and is counted here. A wrap after the capture has its event ahead
+    bool hasWrapped = (capture_timer() < ns);
+    delayNanoseconds(TIMER_SETTLE_NS);
+    bool willBeCounted = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
+    ieee1588Seconds = t->tv_sec + ((hasWrapped && !willBeCounted) ? 1 : 0);
   }
 
   return true;

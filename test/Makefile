@@ -30,9 +30,11 @@ SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp ../src/ptp/ptp-disciplin
       test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
 
 # The Ethernet driver itself, on the fake registers of driver/. It is C, and
-# written for 32 bits and another compiler's warnings, so it has its own rule.
+# written for 32 bits and another compiler's warnings, so it has its own rule;
+# -isystem keeps the warnings to what driver/ holds.
 QNE = ../libraries/QNEthernet/src
-DRIVER_FLAGS = -std=gnu11 -O0 -g -w -DARDUINO_TEENSY41 -DLWIP_STATS=0 -I driver -I $(QNE)
+DRIVER_FLAGS = -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O0 -g \
+               -DARDUINO_TEENSY41 -DLWIP_STATS=0 -I driver -isystem $(QNE)
 DRIVER_OBJ = $(BIN)-driver.o $(BIN)-lwip.o
 
 .PHONY: tidy cppcheck fuzz fuzz-libfuzzer coverage all run board clean fixture

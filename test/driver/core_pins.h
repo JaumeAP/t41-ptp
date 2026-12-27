@@ -1,6 +1,6 @@
 #pragma once
 
-// The registers lwip_t41.c names, on the host. Three of them behave like the
+// The registers lwip_t41.c names, on the host. Four of them behave like the
 // hardware, because the 1588 code depends on how they do; everything else is
 // one variable nobody reads, there so that the file compiles.
 
@@ -11,13 +11,13 @@
 volatile uint32_t *hostEir(void);   // write one to clear
 volatile uint32_t *hostAtcr(void);  // CAPTURE and RESTART clear themselves
 volatile uint32_t *hostAtvr(void);  // the time of the last capture
-extern volatile uint32_t hostAtstmp;
+volatile uint32_t *hostAtstmp(void);  // valid while TS_AVAIL is set
 extern volatile uint32_t hostUnused;
 
 #define ENET_EIR (*hostEir())
 #define ENET_ATCR (*hostAtcr())
 #define ENET_ATVR (*hostAtvr())
-#define ENET_ATSTMP hostAtstmp
+#define ENET_ATSTMP (*hostAtstmp())
 
 #define ENET_EIR_GRA ((uint32_t)(1U << 28))
 #define ENET_EIR_RXF ((uint32_t)(1U << 25))
@@ -155,5 +155,7 @@ extern volatile uint32_t hostUnused;
 
 #define attachInterruptVector(n, f)
 #define delayMicroseconds(n)
+void hostAdvance(int64_t ns);
+#define delayNanoseconds(n) hostAdvance(n)
 #define arm_dcache_delete(address, size)
 #define arm_dcache_flush_delete(address, size)

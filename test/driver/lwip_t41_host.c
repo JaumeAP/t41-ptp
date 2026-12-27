@@ -1,9 +1,10 @@
 // lwip_t41.c, unmodified, with the hardware it talks to.
 //
 // Included and not linked, so that a test can start from a given second
-// without going through the start-up of the PHY and the PLL.
+// without going through the start-up of the PHY and the PLL. Its folder is a
+// system one to the compiler: the warnings asked for here are not for it.
 
-#include "../../libraries/QNEthernet/src/lwip_t41.c"
+#include <lwip_t41.c>
 
 #include "lwip_t41_host.h"
 
@@ -17,12 +18,20 @@
 // is no capture to read.
 #define ATVR_NOT_WRITTEN 0xffffffffU
 
-volatile uint32_t hostAtstmp;
 volatile uint32_t hostUnused;
 
 static int64_t now;
 static int64_t timerAhead;  // what writing the timer has moved it by
-static int64_t writtenAt;
+static int64_t landingNs;
+static bool landingIgnores;
+static int64_t eventLagNs;
+static bool landing;  // a write on its way to the timer
+static uint32_t landingValue;
+static int64_t landsAt;
+static int64_t eventsAt[4];  // wraps whose event is still to come
+static int eventCount;
+static uint32_t frameStamp;
+static volatile uint32_t atstmpCell;
 static int64_t accessCost;
 static uint32_t pendingEvents;
 static uint32_t captured;
@@ -42,20 +51,50 @@ static void settle(void) {
     pendingEvents &= ~eirCell;
     eirCell = EIR_NOT_WRITTEN;
   }
-  if (atvrCell != atvrShown) {
-    // The nanoseconds change and no event comes of it
-    timerAhead += (int64_t)atvrCell - timerNs();
-    writtenAt = now;
+  if (atvrCell != atvrShown && !(landing && landingIgnores)) {
+    landing = true;
+    landingValue = atvrCell;
+    landsAt = now + landingNs;
   }
   atvrCell = atvrShown = ATVR_NOT_WRITTEN;
 }
 
-void hostAdvance(int64_t ns) {
-  settle();
-  if ((int64_t)timerNs() + ns >= SECOND_NS) {
-    pendingEvents |= ENET_EIR_TS_TIMER;
+static void runTimer(int64_t ns) {
+  const int64_t toWrap = SECOND_NS - timerNs();
+  if (ns >= toWrap) {
+    if (eventCount == 4) {
+      abort();
+    }
+    eventsAt[eventCount++] = now + toWrap + eventLagNs;
   }
   now += ns;
+}
+
+void hostAdvance(int64_t ns) {
+  settle();
+  const int64_t end = now + ns;
+  if (landing && landsAt <= end) {
+    // The nanoseconds change and no event comes of it
+    runTimer(landsAt - now);
+    timerAhead += (int64_t)landingValue - timerNs();
+    landing = false;
+  }
+  runTimer(end - now);
+  int waiting = 0;
+  for (int i = 0; i < eventCount; i++) {
+    if (eventsAt[i] <= now) {
+      pendingEvents |= ENET_EIR_TS_TIMER;
+    } else {
+      eventsAt[waiting++] = eventsAt[i];
+    }
+  }
+  eventCount = waiting;
+}
+
+void hostTimerIs(int64_t landing_, bool ignores, int64_t eventLag) {
+  landingNs = landing_;
+  landingIgnores = ignores;
+  eventLagNs = eventLag;
 }
 
 volatile uint32_t *hostEir(void) {
@@ -81,8 +120,18 @@ volatile uint32_t *hostAtvr(void) {
   return &atvrCell;
 }
 
+volatile uint32_t *hostAtstmp(void) {
+  hostAdvance(accessCost);
+  // The manual has it valid only while the event is set
+  atstmpCell = (pendingEvents & ENET_EIR_TS_AVAIL) != 0 ? frameStamp : 0;
+  return &atstmpCell;
+}
+
 void hostReset(int64_t nowNs, int64_t accessNs) {
   now = nowNs;
+  hostTimerIs(0, false, 0);
+  landing = false;
+  eventCount = 0;
   timerAhead = 0;
   accessCost = accessNs;
   pendingEvents = 0;
@@ -120,8 +169,8 @@ void hostFrameLeaves(void) {
   nextToLeave = (nextToLeave + 1) % TX_SIZE;
   bd->status &= (uint16_t)~kEnetTxBdReady;
   if ((bd->extend1 & kEnetTxBdTimestamp) != 0) {
-    settle();
-    hostAtstmp = timerNs();
+    hostAdvance(0);
+    frameStamp = timerNs();
     pendingEvents |= ENET_EIR_TS_AVAIL;
   }
 }
@@ -140,7 +189,7 @@ err_t pbuf_take(struct pbuf *buf, const void *data, u16_t len) {
 }
 
 void hostFrameArrives(void) {
-  settle();
+  hostAdvance(0);
   rx_ring[0].status = kEnetRxBdLast;
   rx_ring[0].length = 60;
   rx_ring[0].timestamp = timerNs();
@@ -162,7 +211,7 @@ int64_t hostWriteTimer(int64_t ns) {
   const struct timespec t = {ns / SECOND_NS, ns % SECOND_NS};
   enet_ieee1588_write_timer(&t);
   settle();
-  return writtenAt;
+  return landsAt;
 }
 
 void hostOffsetTimer(int64_t ns) {

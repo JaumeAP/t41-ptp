@@ -14,6 +14,13 @@ extern "C" {
 // The driver as it stands at a given time, every second so far counted.
 void hostReset(int64_t nowNs, int64_t accessNs);
 int64_t hostNow(void);
+
+// How the timer answers, until the next hostReset(), which has it do all at
+// once. A write lands `landingNs` later, and one made while another is landing
+// is ignored or takes its place; the wrap event comes `eventLagNs` after the
+// wrap. The manual says nothing of any of the three.
+void hostTimerIs(int64_t landingNs, bool ignores, int64_t eventLagNs);
+
 void hostAdvance(int64_t ns);
 
 // Queues a frame, and lets the oldest one queued leave now.
@@ -26,7 +33,7 @@ int64_t hostReceive(void);
 
 void hostInterrupt(void);
 void hostOffsetTimer(int64_t ns);
-// When, in hostNow(), the timer took the value.
+// When, in hostNow(), the timer takes the value.
 int64_t hostWriteTimer(int64_t ns);
 int64_t hostReadTimer(void);
 // -1 when there is no timestamp to take.
