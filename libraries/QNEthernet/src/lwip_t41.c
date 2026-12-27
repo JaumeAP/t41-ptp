@@ -18,6 +18,7 @@
 #include <math.h>
 #include <util/atomic.h>
 
+#include "internal/ieee1588_seconds.h"
 #include "lwip/err.h"
 #include "lwip/etharp.h"
 #include "lwip/init.h"
@@ -541,9 +542,17 @@ void enet_isr() {
 
   if ((ENET_EIR & ENET_EIR_TS_AVAIL) != 0) {
     ENET_EIR = ENET_EIR_TS_AVAIL;
+    // The counted seconds are those of now and not of when the frame left. A
+    // frame that left just before the second and was serviced just after it
+    // went out with the new second and the old nanoseconds: a PTP Follow_Up
+    // exactly one second late, which a slave steps its clock to
+    uint32_t stampNs = ENET_ATSTMP;
+    struct timespec now;
+    enet_ieee1588_read_timer(&now);
+    txTimestamp.tv_sec =
+        ieee1588_stamp_seconds(now.tv_sec, now.tv_nsec, stampNs);
+    txTimestamp.tv_nsec = stampNs;
     hasTxTimestamp = true;
-    txTimestamp.tv_sec = ieee1588Seconds;
-    txTimestamp.tv_nsec = ENET_ATSTMP;
   }
 
   if (ENET_EIR & ENET_EIR_RXF) {
@@ -980,19 +989,21 @@ bool enet_ieee1588_read_timer(struct timespec *t) {
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    t->tv_sec = ieee1588Seconds;
-
     ENET_ATCR |= ENET_ATCR_CAPTURE;
     while ((ENET_ATCR & ENET_ATCR_CAPTURE) != 0) {
       // Wait for bit to clear
     }
-    t->tv_nsec = ENET_ATVR;
+    uint32_t ns = ENET_ATVR;
 
     // The timer could have wrapped while we were doing stuff
     // Leave the interrupt set so that our internal timer will catch it
-    if ((ENET_EIR & ENET_EIR_TS_TIMER) != 0) {
-      t->tv_sec++;
-    }
+    //
+    // It could also have wrapped after the capture, and then the nanoseconds
+    // are from before: adding the second regardless gave a time one second
+    // late
+    bool wrapPending = ((ENET_EIR & ENET_EIR_TS_TIMER) != 0);
+    t->tv_sec = ieee1588_reading_seconds(ieee1588Seconds, ns, wrapPending);
+    t->tv_nsec = ns;
   }
 
   return true;

@@ -1,0 +1,30 @@
+#pragma once
+
+// The board's Ethernet driver on fake registers. Time is nanoseconds since the
+// 1588 timer started, and moves only when a test moves it -- or, with
+// accessNs set, by that much at every access to a register that behaves.
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The driver as it stands at a given time, every second so far counted.
+void hostReset(int64_t nowNs, int64_t accessNs);
+int64_t hostNow(void);
+void hostAdvance(int64_t ns);
+
+// Queues a frame, and lets the oldest one queued leave now.
+void hostQueueFrame(bool timestamped);
+void hostFrameLeaves(void);
+
+void hostInterrupt(void);
+int64_t hostReadTimer(void);
+// -1 when there is no timestamp to take.
+int64_t hostTakeTimestamp(void);
+
+#ifdef __cplusplus
+}
+#endif

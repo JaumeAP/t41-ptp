@@ -20,7 +20,7 @@ This is a package of the `JaumeAP/AES67` monorepo. It used to be a repository
 of its own, `JaumeAP/t41-ptp`, which is gone now. The two libraries it needs
 arrive differently, and the difference is whose code it is.
 
-- `libraries/QNEthernet` — QNEthernet with IEEE 1588 support: [HedgeHawk's `ieee1588-2-fix`](https://github.com/HedgeHawk/QNEthernet/tree/ieee1588-2-fix) plus three commits. A `git subtree`, not a submodule and not a bare copy: upstream's 617 commits are commits of THIS repository, under this path, so `git log` answers where any line came from and a clone needs nothing initialised. Bringing later upstream work in, if there ever is any worth having:
+- `libraries/QNEthernet` — QNEthernet with IEEE 1588 support: [HedgeHawk's `ieee1588-2-fix`](https://github.com/HedgeHawk/QNEthernet/tree/ieee1588-2-fix) plus five commits. A `git subtree`, not a submodule and not a bare copy: upstream's 617 commits are commits of THIS repository, under this path, so `git log` answers where any line came from and a clone needs nothing initialised. Bringing later upstream work in, if there ever is any worth having:
 
   ```bash
   git subtree pull --prefix libraries/QNEthernet \
@@ -36,7 +36,7 @@ Not for convenience. Upstream cannot supply this code, in three separate ways:
 - **The branch it did live on has been rewritten since.** The 2022 commit this fork is built on is no longer served by upstream at all: asking for it answers `couldn't find remote ref`. It survives on HedgeHawk's `ieee1588-2-fix`, which is what the copy here is made of.
 - **Six commits between that base and this fork's tip are load-bearing**, by Jens Schleusner (IMS Hannover, the authors of the paper): the timer-event functions the reference input needs, `EthernetIEEE1588Class::offsetTimer()` — the servo's coarse step, called at `src/ptp/ptp-base.cpp:719` — and `adjustFreq()` taking a `double` rather than an `int`, which is what lets the fine term of the servo command less than a nanosecond per second. Today's upstream `ieee1588-2` branch, 2100 commits further on, has neither of the last two.
 
-The three commits on top of that are this fork's own: `math.h` included in `lwip_t41.c`, without which the library does not build on current GCC; `~EthernetUDP` made virtual; and the two socket options, `EthernetUDP::setMulticastTTL()` — called six times from `src/ptp/l3ptp.cpp`, and upstream's nearest equivalent, `setOutgoingTTL()`, has a different signature and is not multicast-specific — and `EthernetUDP::setOutgoingDiffServ()`, which marks the DSCP the AES67 and RAVENNA guides ask for.
+The five commits on top of that are this fork's own: `math.h` included in `lwip_t41.c`, without which the library does not build on current GCC; `~EthernetUDP` made virtual; the seconds of a transmit timestamp and of a timer reading taken around the wrap of the timer (`internal/ieee1588_seconds.h`), which came out one second late; a transmit timestamp no longer lost to the next frame sent; and the two socket options, `EthernetUDP::setMulticastTTL()` — called six times from `src/ptp/l3ptp.cpp`, and upstream's nearest equivalent, `setOutgoingTTL()`, has a different signature and is not multicast-specific — and `EthernetUDP::setOutgoingDiffServ()`, which marks the DSCP the AES67 and RAVENNA guides ask for.
 
 Moving to upstream would therefore not be a change of URL but a port to a four-years-newer QNEthernet, with the servo's coarse step to reimplement and its frequency resolution to give up.
 

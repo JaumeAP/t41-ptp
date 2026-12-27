@@ -7,6 +7,7 @@ void runPtpBaseTests();
 void runTransportTests();
 void runServoTests();
 void runAes67InteropTests();
+void runLwipT41Tests();
 
 int main()
 {
@@ -14,6 +15,7 @@ int main()
     runTransportTests();
     runServoTests();
     runAes67InteropTests();
+    runLwipT41Tests();
 
     std::printf("%d checks, %d failures\n", checksRun, failures);
     return failures == 0 ? 0 : 1;
