@@ -96,6 +96,12 @@ inline bool isBetterPath(const MasterDataset &candidate, const MasterDataset &cu
 // The caller has to have replaced the dataset of the port it already follows
 // with that port's newest Announce (see sameSource below) rather than ask
 // here whether it is better than itself: it never is.
+//
+// ponytail: compares two at a time, against one remembered master. While a
+// path still relays a grandmaster's old quality and a second grandmaster lies
+// between the old and the new, three datasets can each beat the next and the
+// choice moves with every Announce until the relay catches up. Keeping the
+// newest dataset of every port and choosing over the set would end that.
 inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &current)
 {
     if (sameGrandmaster(candidate, current))
