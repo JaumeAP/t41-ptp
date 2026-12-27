@@ -117,6 +117,22 @@ void testTimerReadingAcrossTheWrap()
     }
 }
 
+// A frame with no timestamp of its own used to throw away the one waiting to
+// be read, and the Sync before it was left with no Follow_Up.
+void testAnotherFrameLeavesTheTimestampWaiting()
+{
+    hostReset(WRAP + 1000, 0);
+    hostQueueFrame(true);
+    hostFrameLeaves();
+    hostInterrupt();
+    hostAdvance(5000);
+    hostQueueFrame(false);
+    CHECK_EQ(hostTakeTimestamp(), WRAP + 1000);
+    hostFrameLeaves();
+    hostInterrupt();
+    CHECK_EQ(hostTakeTimestamp(), -1);
+}
+
 // What the clearing is for: a timestamp nobody read is not the next one's.
 void testAnUnreadTimestampIsNotTheNextFrames()
 {
@@ -140,5 +156,6 @@ void runLwipT41Tests()
     testTransmitTimestampKeepsItsSecond();
     testTheWrapInsideTheInterrupt();
     testTimerReadingAcrossTheWrap();
+    testAnotherFrameLeavesTheTimestampWaiting();
     testAnUnreadTimestampIsNotTheNextFrames();
 }

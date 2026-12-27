@@ -457,8 +457,11 @@ static inline void update_bufdesc(volatile enetbufferdesc_t *bdPtr,
                   kEnetTxBdLast |
                   kEnetTxBdReady;
 
-  hasTxTimestamp = false;  // The timestamp isn't yet available
   if (doTimestampNext) {
+    // The timestamp isn't yet available, and one still unread is not this
+    // frame's. Only here: cleared for every frame, anything sent between a PTP
+    // Sync and the reading of its timestamp left that Sync with no Follow_Up
+    hasTxTimestamp = false;
     doTimestampNext = false;
     bdPtr->extend1 |= kEnetTxBdTimestamp;
   } else {
