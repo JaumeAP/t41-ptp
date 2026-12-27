@@ -138,10 +138,8 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     }
 }
 
-// The dataset comparison of 1588, in the order the standard sets it out:
-// priority1, then the clock quality, then priority2, then the identity of
-// the grandmaster itself, and only then how far away it is and which port
-// sent word of it. Lower wins at every step.
+// Takes in an Announce and chooses between its clock and the one being
+// followed. The order of that comparison is isBetterMaster's, in ptp-bmca.h.
 void PTPBase::parseAnnounceMessage(const uint8_t *buf)
 {
     // Our own Announce, heard back: a port that is master and slave at

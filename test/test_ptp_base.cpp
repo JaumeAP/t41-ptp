@@ -2036,6 +2036,51 @@ static void testTheDatasetDecidesWhenPriorityTies()
     CHECK_EQ(hops.getSelectedMaster().stepsRemoved, 1);
 }
 
+// IEEE 1588-2008 §9.3.4, Figure 27: equal grandmaster identities go straight
+// to stepsRemoved. The priorities and the quality used to be compared first,
+// so the path still carrying the grandmaster's old, better clockClass won
+// however far away it was.
+static void testTwoPathsToOneGrandmasterAreComparedByDistance()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    // Two steps away, and it has not heard yet that the class went to 248.
+    std::vector<uint8_t> farther = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/2);
+    farther[20] = 0xCC;
+    ptp.feed(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
+    ptp.feed(farther, 0);
+    CHECK_EQ(ptp.getSelectedMaster().stepsRemoved, 1);
+    CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xAA);
+
+    // The other way round the nearer path wins although its class is worse.
+    ptptest::state().reset();
+    TestPTP nearer(false, true, false);
+    nearer.begin();
+    nearer.feed(farther, 0);
+    nearer.feed(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
+    CHECK_EQ(nearer.getSelectedMaster().stepsRemoved, 1);
+
+    // As far away as each other: the lower port identity, not the quality.
+    MasterDataset low;
+    low.clockClass = 248;
+    low.stepsRemoved = 1;
+    low.portIdentity[9] = 1;
+    MasterDataset high = low;
+    high.clockClass = 6;
+    high.portIdentity[9] = 2;
+    CHECK(isBetterMaster(low, high));
+    CHECK(!isBetterMaster(high, low));
+
+    // Two grandmasters are still told apart by quality before distance.
+    MasterDataset other = high;
+    other.grandmasterIdentity[7] = 9;
+    other.stepsRemoved = 7;
+    CHECK(isBetterMaster(other, low));
+    CHECK(!isBetterMaster(low, other));
+}
+
 static void testOnlyTheChosenMasterIsFollowed()
 {
     ptptest::state().reset();
@@ -3876,6 +3921,7 @@ void runPtpBaseTests()
     testFrequencyGainDampsTheStep();
     testTheBestMasterIsChosen();
     testTheDatasetDecidesWhenPriorityTies();
+    testTwoPathsToOneGrandmasterAreComparedByDistance();
     testOnlyTheChosenMasterIsFollowed();
     testSyncIsFollowedBeforeAnyAnnounceArrives();
     testAnotherMasterTakesOverWhenTheChosenOneGoesQuiet();

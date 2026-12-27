@@ -5,7 +5,7 @@
 // The dataset comparison of IEEE 1588-2008 §9.3, and the dataset it compares.
 //
 // Split out of ptp-base.h so that it can be included on its own. It is plain
-// data and one pure function: no Arduino, no QNEthernet, no Teensy register,
+// data and pure functions: no Arduino, no QNEthernet, no Teensy register,
 // nothing that assumes this is a microcontroller at all. That is deliberate --
 // this header is also consumed off the board, by the AES67 macOS driver's
 // platform-free core, which had its own copy of the same comparison written
@@ -22,8 +22,8 @@
 // loop ends up carrying.
 constexpr uint16_t MAX_STEPS_REMOVED = 255;
 
-// What an Announce says about the clock behind it. The fields the
-// dataset comparison of 1588 needs, in the order it compares them.
+// What an Announce says about the clock behind it: the fields the
+// dataset comparison of 1588 needs.
 struct MasterDataset
 {
     uint8_t priority1 = 255;
@@ -46,13 +46,70 @@ struct MasterDataset
 // rather than rely on the comparison rejecting it.
 constexpr uint8_t PTP_CLOCK_CLASS_SLAVE_ONLY = 255;
 
+// Whether two datasets name the same grandmaster.
+inline bool sameGrandmaster(const MasterDataset &a, const MasterDataset &b)
+{
+    for (int i = 0; i < 8; i++)
+    {
+        if (a.grandmasterIdentity[i] != b.grandmasterIdentity[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Which of two paths to one grandmaster is the better (IEEE 1588-2008
+// §9.3.4, Figure 28): the shorter way through the network wins, and a tie
+// there is broken by the port that spoke.
+inline bool isBetterPath(const MasterDataset &candidate, const MasterDataset &current)
+{
+    if (candidate.stepsRemoved != current.stepsRemoved)
+    {
+        return candidate.stepsRemoved < current.stepsRemoved;
+    }
+    for (int i = 0; i < 10; i++)
+    {
+        if (candidate.portIdentity[i] != current.portIdentity[i])
+        {
+            return candidate.portIdentity[i] < current.portIdentity[i];
+        }
+    }
+    return false;
+}
+
 // Whether the candidate is the better master of the two (IEEE 1588-2008
-// Figure 27/28, §9.3.2.5). Lower wins at every step; a tie on every quality
-// field falls through to comparing grandmasterIdentity, then stepsRemoved,
-// then the sending port -- arbitrary, but the same rule at both ends, so two
-// clocks can never each conclude they are the better one.
+// §9.3.4, Figures 27 and 28). Lower wins at every step; a tie on every
+// quality field falls through to comparing grandmasterIdentity -- arbitrary,
+// but the same rule at both ends, so two clocks can never each conclude they
+// are the better one.
+//
+// The grandmaster identities are compared for equality before anything else,
+// which is where Figure 27 starts. The priorities and the quality belong to
+// the grandmaster, so two datasets of one grandmaster that differ in them are
+// two readings of the same clock at different moments: one path has relayed
+// its change already and the other has not. Comparing them chose the path
+// with the older news -- a grandmaster that lost its reference stayed
+// followed at its old clockClass through whichever port was last to say so,
+// however many steps further away.
+//
+// The caller has to have replaced the dataset of the port it already follows
+// with that port's newest Announce (see sameSource below) rather than ask
+// here: an Announce that makes its own port worse would lose to the older one
+// and be dropped.
+//
+// ponytail: compares two at a time, against one remembered master. While a
+// path still relays a grandmaster's old quality and a second grandmaster lies
+// between the old and the new, three datasets can each beat the next and the
+// choice moves with every Announce until the relay catches up. Keeping the
+// newest dataset of every port, taking the best path to each grandmaster and
+// then the best grandmaster, would end that.
 inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &current)
 {
+    if (sameGrandmaster(candidate, current))
+    {
+        return isBetterPath(candidate, current);
+    }
     if (candidate.priority1 != current.priority1)
     {
         return candidate.priority1 < current.priority1;
@@ -78,19 +135,6 @@ inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &
         if (candidate.grandmasterIdentity[i] != current.grandmasterIdentity[i])
         {
             return candidate.grandmasterIdentity[i] < current.grandmasterIdentity[i];
-        }
-    }
-    // Same grandmaster, reached two ways: the shorter way through the
-    // network wins, and a tie there is broken by the port that spoke.
-    if (candidate.stepsRemoved != current.stepsRemoved)
-    {
-        return candidate.stepsRemoved < current.stepsRemoved;
-    }
-    for (int i = 0; i < 10; i++)
-    {
-        if (candidate.portIdentity[i] != current.portIdentity[i])
-        {
-            return candidate.portIdentity[i] < current.portIdentity[i];
         }
     }
     return false;
