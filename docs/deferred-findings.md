@@ -15,4 +15,11 @@ Findings left for the next change of the same code. Items 1 to 6 need the board.
 11. `src/ptp/ptp-config.cpp`, `setDomainNumber`, `setMajorSdoId`: changed while running, the master of the domain before stays chosen until its Announce times out.
 12. `CLAUDE.md`: it still gives over 800 checks where there are some 2500, two test functions where there are five, a history of two commits, and the workflow file as of no use; and it does not name `ptp-foreign-masters.h`.
 13. `src/ptp/ptp-parse.cpp`, `parseAnnounceMessage`: `alternateMasterFlag` is not looked at, neither in the Announce nor in the Sync. What the standard asks of a port that does not use the alternate master option has to be read before writing a rule.
-14. `src/ptp/ptp-discipline.cpp`, `getLockCount`: on a port with no master the lock count of a reference that has gone stays as it was. `examples/PTPNode` goes by its own count of edges and does not depend on it.
+14. `src/ptp/ptp-discipline.cpp`, `getLockCount`: on a port with no master the lock count of a reference that has gone stays as it was. `examples/PTPNode` asks, Master or Passive, whether its own count of edges says that the reference is still there, and does not depend on it.
+15. `test/test_ptp_base.cpp`: more than 5000 lines in one file. To be split by subject, with the port under test and its helpers in a shared fixture.
+16. `test/test_transport.cpp`: to be split by layer, UDP and Ethernet.
+17. `src/ptp/ptp-send.cpp`, `serviceTxTimestamps`: the transmit timestamp that is owed is held as three booleans, three deadlines and three services, of which only one may be under way. One record of what is owed and until when would say so.
+18. `src/ptp/ptp-base.h`, `SyncExchange`, `DelayExchange`: fields without behaviour. What completes an exchange and what cuts it short is decided in the functions of `PTPBase` that use them.
+19. `src/ptp/ptp-parse.cpp`, `src/ptp/ptp-send.cpp`: the offsets of the fields and the putting together of their octets are repeated, one by one, on both sides.
+20. `src/ptp/ptp-foreign-masters.h`: constants about intervals, used by the port too, live in the header of the table.
+21. `src/ptp/l3ptp.cpp:124,141` and `libraries/QNEthernet/src/QNEthernetUDP.cpp:217`: when the link callback of a sketch calls `ptp.end()`, and the link drops while `parsePacket()` runs, the socket may be deleted while it is in use. Found by reading, not reproduced.
