@@ -3,7 +3,7 @@
 # PlatformIO to do it with.
 #
 # Until 2026-09-05 this package had no gate at all inside the monorepo. Its
-# 887 host checks passed and nothing ran them, and the workflow that used to
+# host checks passed and nothing ran them, and the workflow that used to
 # (.github/workflows/tests.yml) never fired here: GitHub Actions only reads
 # workflows from the root of a repository, and this is a package inside one.
 # A change here reached the board unverified.
@@ -55,7 +55,7 @@ if [ "${AES67_ANALYSE:-0}" = "1" ]; then
     exit 1
   fi
 
-  # The same 887 checks again, under AddressSanitizer and
+  # The same checks again, under AddressSanitizer and
   # UndefinedBehaviorSanitizer. They are here rather than in the plain run
   # because they are minutes rather than seconds, and they catch what neither
   # the compiler nor clang-tidy can: what the code does with the values a test

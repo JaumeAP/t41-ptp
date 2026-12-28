@@ -102,7 +102,9 @@ void testReceiveTimestampKeepsItsSecond()
 // second off.
 void testAStepBackIsNotAWrap()
 {
-    const int64_t steps[] = {-1000, -3000, -100000000};
+    // All longer than the 2000 ns that writing the timer takes, or the timer
+    // ends up ahead of the stamp after all.
+    const int64_t steps[] = {-2500, -3000, -100000000};
     for (const int64_t step : steps)
     {
         hostReset(WRAP + 200000000, 0);
@@ -166,11 +168,11 @@ bool timerRunsFrom(int64_t written, int64_t writtenAt)
 }
 
 // One write, begun `offset` from the wrap of the old time.
-bool writeHolds(int64_t written, int64_t offset, int64_t landing, bool ignores, int64_t lag)
+bool writeHolds(int64_t written, int64_t offset, int64_t landing, int64_t lag)
 {
     // Started before the wrap, so that one already past is waiting.
     hostReset(WRAP - 600, 10);
-    hostTimerIs(landing, ignores, lag);
+    hostTimerIs(landing, lag);
     hostAdvance(600 + offset);
     const int64_t writtenAt = hostWriteTimer(written);
     // A reading between a wrap and its event is wrong by itself: with the
@@ -193,27 +195,23 @@ void testWritingTheTimerAcrossTheWrap()
     const int64_t lags[] = {0, 40, 240};
     for (const int64_t landing : landings)
     {
-        for (const bool ignores : {false, true})
+        for (const int64_t lag : lags)
         {
-            for (const int64_t lag : lags)
+            int wrong = 0;
+            for (int64_t offset = -600; offset <= 100; offset += 20)
             {
-                int wrong = 0;
-                for (int64_t offset = -600; offset <= 100; offset += 20)
+                wrong += !writeHolds(20 * SECOND, offset, landing, lag);
+                wrong += !writeHolds(20 * SECOND + 300000000, offset, landing, lag);
+                for (int64_t before = 1; before <= 3000; before += 10)
                 {
-                    wrong += !writeHolds(20 * SECOND, offset, landing, ignores, lag);
-                    wrong += !writeHolds(20 * SECOND + 300000000, offset, landing, ignores, lag);
-                    for (int64_t before = 1; before <= 3000; before += 10)
-                    {
-                        wrong += !writeHolds(21 * SECOND - before, offset, landing, ignores, lag);
-                    }
+                    wrong += !writeHolds(21 * SECOND - before, offset, landing, lag);
                 }
-                CHECK_EQ(wrong, 0);
-                if (wrong != 0)
-                {
-                    std::printf("  landing %lld ns, %s, event %lld ns late\n", (long long)landing,
-                                ignores ? "second write ignored" : "second write taken",
-                                (long long)lag);
-                }
+            }
+            CHECK_EQ(wrong, 0);
+            if (wrong != 0)
+            {
+                std::printf("  landing %lld ns, event %lld ns late\n", (long long)landing,
+                            (long long)lag);
             }
         }
     }

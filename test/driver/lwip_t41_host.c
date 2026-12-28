@@ -23,7 +23,6 @@ volatile uint32_t hostUnused;
 static int64_t now;
 static int64_t timerAhead;  // what writing the timer has moved it by
 static int64_t landingNs;
-static bool landingIgnores;
 static int64_t eventLagNs;
 static bool landing;  // a write on its way to the timer
 static uint32_t landingValue;
@@ -51,7 +50,10 @@ static void settle(void) {
     pendingEvents &= ~eirCell;
     eirCell = EIR_NOT_WRITTEN;
   }
-  if (atvrCell != atvrShown && !(landing && landingIgnores)) {
+  if (atvrCell != atvrShown) {
+    if (landing) {
+      abort();  // the manual does not say what a second write does meanwhile
+    }
     landing = true;
     landingValue = atvrCell;
     landsAt = now + landingNs;
@@ -91,9 +93,8 @@ void hostAdvance(int64_t ns) {
   eventCount = waiting;
 }
 
-void hostTimerIs(int64_t landing_, bool ignores, int64_t eventLag) {
+void hostTimerIs(int64_t landing_, int64_t eventLag) {
   landingNs = landing_;
-  landingIgnores = ignores;
   eventLagNs = eventLag;
 }
 
@@ -129,7 +130,7 @@ volatile uint32_t *hostAtstmp(void) {
 
 void hostReset(int64_t nowNs, int64_t accessNs) {
   now = nowNs;
-  hostTimerIs(0, false, 0);
+  hostTimerIs(0, 0);
   landing = false;
   eventCount = 0;
   timerAhead = 0;
