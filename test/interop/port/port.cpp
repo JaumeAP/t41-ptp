@@ -1,13 +1,12 @@
 #include "QNEthernet.h"
 #include "TimeLib.h"
+#include "timestamping.h"
 
 #include <arpa/inet.h>
-#include <linux/errqueue.h>
 #include <linux/net_tstamp.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -38,12 +37,14 @@ uint32_t random(uint32_t howbig)
 // Each program starts from a number of the system's already.
 void randomSeed(uint32_t) {}
 
+// Nothing here runs in an interrupt.
+void interrupts() {}
+
 namespace port
 {
 
 std::string interfaceName;
 uint8_t mac[6] = {0};
-double crystalPpb = 0;
 SimClock timer;
 unsigned announcesHeard = 0;
 
@@ -63,16 +64,14 @@ void waitForInput(int milliseconds)
 
 static int64_t stampIn(msghdr &msg)
 {
-    for (cmsghdr *c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c))
+    const unsigned char *found = timestampsIn(msg);
+    if (found == nullptr)
     {
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPING)
-        {
-            scm_timestamping stamps;
-            memcpy(&stamps, CMSG_DATA(c), sizeof(stamps));
-            return int64_t{stamps.ts[0].tv_sec} * 1000000000 + stamps.ts[0].tv_nsec;
-        }
+        return 0;
     }
-    return 0;
+    scm_timestamping stamps;
+    memcpy(&stamps, found, sizeof(stamps));
+    return toNs(stamps.ts[0]);
 }
 
 // One datagram, or one timestamp from the error queue. Its length, or -1.
@@ -88,15 +87,6 @@ static ssize_t receive(int fd, void *buf, size_t size, int flags, int64_t &stamp
     const ssize_t n = recvmsg(fd, &msg, flags | MSG_DONTWAIT);
     stamp = n < 0 ? 0 : stampIn(msg);
     return n;
-}
-
-static timespec shownAt(int64_t system)
-{
-    const int64_t shown = timer.at(system);
-    timespec t;
-    t.tv_sec = shown / 1000000000;
-    t.tv_nsec = shown % 1000000000;
-    return t;
 }
 
 }  // namespace port
@@ -116,13 +106,13 @@ void EthernetClass::macAddress(uint8_t *mac)
 
 bool EthernetIEEE1588Class::writeTimer(const timespec &tm) const
 {
-    port::timer.set(int64_t{tm.tv_sec} * 1000000000 + tm.tv_nsec);
+    port::timer.set(toNs(tm));
     return true;
 }
 
 bool EthernetIEEE1588Class::adjustFreq(double nsps) const
 {
-    port::timer.setRate(port::crystalPpb + nsps);
+    port::timer.steer(nsps);
     return true;
 }
 
@@ -151,7 +141,7 @@ bool EthernetIEEE1588Class::readAndClearTxTimestamp(timespec &tm) const
         return false;
     }
     port::stampedSocket = -1;
-    tm = port::shownAt(stamp);
+    tm = toTimespec(port::timer.at(stamp));
     return true;
 }
 
@@ -221,14 +211,23 @@ void EthernetUDP::stop()
     fd = -1;
 }
 
+// After an Announce it says once that there is nothing more: one update() takes
+// one Announce at the most, and node.cpp reports how many it took to choose.
 int EthernetUDP::parsePacket()
 {
+    if (announceTaken)
+    {
+        announceTaken = false;
+        packet.clear();
+        return 0;
+    }
     packet.resize(2048);
     const ssize_t n = port::receive(fd, packet.data(), packet.size(), 0, receivedAt);
     packet.resize(n > 0 ? static_cast<size_t>(n) : 0);
     if (!packet.empty() && (packet[0] & 0x0f) == 11)
     {
         port::announcesHeard++;
+        announceTaken = true;
     }
     return static_cast<int>(packet.size());
 }
@@ -246,7 +245,7 @@ bool EthernetUDP::timestamp(timespec &tm) const
     {
         return false;
     }
-    tm = port::shownAt(receivedAt);
+    tm = toTimespec(port::timer.at(receivedAt));
     return true;
 }
 

@@ -1,12 +1,16 @@
 // This library as a program: the UDP transport over port/, the loop a sketch
 // would have, and a line of state ten times a second.
 //
-//   t41-node if=eth0 mac=02:00:00:00:00:01 role=slave [name=value ...]
+//   t41-node if=eth0 mac=02:00:00:00:00:01 role=slave logAnnounceInterval=-2
+//            logSyncInterval=-3 logMinDelayReqInterval=-3 [name=value ...]
+//
+// The names are those of ptp4l's configuration where it has one.
 
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <string>
 
 #include <QNEthernet.h>
@@ -15,12 +19,49 @@
 
 static volatile std::sig_atomic_t stopped = 0;
 
+static const std::set<std::string> REQUIRED = {
+    "if", "mac", "role", "logAnnounceInterval", "logSyncInterval", "logMinDelayReqInterval"};
+static const std::set<std::string> OPTIONAL = {
+    "ahead", "clockAccuracy", "clockClass", "crystal", "domainNumber", "offsetScaledLogVariance",
+    "p2p", "priority1", "priority2", "timeSource"};
+
 static std::map<std::string, std::string> options;
 
-static long number(const char *name, long fallback)
+// Every option known, and every one that is needed there.
+static bool readOptions(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++)
+    {
+        const std::string text = argv[i];
+        const size_t equals = text.find('=');
+        const std::string name = text.substr(0, equals);
+        if (equals == std::string::npos || REQUIRED.count(name) + OPTIONAL.count(name) == 0)
+        {
+            std::fprintf(stderr, "unknown option: %s\n", argv[i]);
+            return false;
+        }
+        options[name] = text.substr(equals + 1);
+    }
+    for (const std::string &name : REQUIRED)
+    {
+        if (options.count(name) == 0)
+        {
+            std::fprintf(stderr, "missing option: %s\n", name.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+static long number(const char *name, long fallback = 0)
 {
     const auto found = options.find(name);
     return found == options.end() ? fallback : std::strtol(found->second.c_str(), nullptr, 0);
+}
+
+static uint32_t milliseconds(int8_t logInterval)
+{
+    return logInterval < 0 ? 1000u >> -logInterval : 1000u << logInterval;
 }
 
 static std::string identity(const uint8_t *bytes)
@@ -50,9 +91,9 @@ static void report(const char *kind, const PTPBase &ptp)
 {
     const int64_t system = SimClock::systemNow();
     const MasterDataset &m = ptp.getSelectedMaster();
-    std::printf("%s system=%lld clock=%lld state=%s chosen=%d gm=%s priority1=%u class=%u "
-                "accuracy=%u variance=%u priority2=%u steps=%u offset=%lld delay=%lld lock=%d "
-                "sync=%d heard=%u failures=%u\n",
+    std::printf("%s system=%lld clock=%lld state=%s chosen=%d gm=%s priority1=%u clockClass=%u "
+                "clockAccuracy=%u offsetScaledLogVariance=%u priority2=%u steps=%u offset=%lld "
+                "delay=%lld lock=%d sync=%d heard=%u failures=%u\n",
                 kind, static_cast<long long>(system),
                 static_cast<long long>(port::timer.at(system)), nameOf(ptp.getPortState()),
                 ptp.hasSelectedMaster(), identity(m.grandmasterIdentity).c_str(), m.priority1,
@@ -66,11 +107,9 @@ static void report(const char *kind, const PTPBase &ptp)
 
 int main(int argc, char **argv)
 {
-    for (int i = 1; i < argc; i++)
+    if (!readOptions(argc, argv))
     {
-        const std::string text = argv[i];
-        const size_t equals = text.find('=');
-        options[text.substr(0, equals)] = text.substr(equals + 1);
+        return 2;
     }
     std::signal(SIGTERM, [](int) { stopped = 1; });
 
@@ -79,28 +118,29 @@ int main(int argc, char **argv)
     if (std::sscanf(options["mac"].c_str(), "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4],
                     &m[5]) != 6)
     {
-        std::fprintf(stderr, "mac=\n");
+        std::fprintf(stderr, "not a MAC address: %s\n", options["mac"].c_str());
         return 2;
     }
     for (int i = 0; i < 6; i++)
     {
         port::mac[i] = static_cast<uint8_t>(m[i]);
     }
-    port::crystalPpb = static_cast<double>(number("crystal", 0));
-    port::timer.setRate(port::crystalPpb);
+    port::timer.crystalPpb = static_cast<double>(number("crystal"));
+    port::timer.steer(0);
 
     const std::string role = options["role"];
-    l3PTP ptp(role != "slave", role != "master", number("p2p", 0) != 0);
-    ptp.applyProfile({static_cast<uint8_t>(number("domain", 0)), 0,
-                      static_cast<int8_t>(number("sync", -3)),
-                      static_cast<int8_t>(number("announce", -2)),
-                      static_cast<int8_t>(number("delay", -3))});
+    const int8_t logSync = static_cast<int8_t>(number("logSyncInterval"));
+    const int8_t logAnnounce = static_cast<int8_t>(number("logAnnounceInterval"));
+    l3PTP ptp(role != "slave", role != "master", number("p2p") != 0);
+    ptp.applyProfile({static_cast<uint8_t>(number("domainNumber")), 0, logSync, logAnnounce,
+                      static_cast<int8_t>(number("logMinDelayReqInterval"))});
     ptp.setPriority1(static_cast<uint8_t>(number("priority1", 128)));
     ptp.setPriority2(static_cast<uint8_t>(number("priority2", 128)));
-    ptp.setClockClass(static_cast<uint8_t>(number("class", 248)));
-    ptp.setClockAccuracy(static_cast<uint8_t>(number("accuracy", 0xfe)));
-    ptp.setOffsetScaledLogVariance(static_cast<uint16_t>(number("variance", 0xffff)));
-    ptp.setTimeSource(static_cast<uint8_t>(number("source", 0xa0)));
+    ptp.setClockClass(static_cast<uint8_t>(number("clockClass", 248)));
+    ptp.setClockAccuracy(static_cast<uint8_t>(number("clockAccuracy", 0xfe)));
+    ptp.setOffsetScaledLogVariance(
+        static_cast<uint16_t>(number("offsetScaledLogVariance", 0xffff)));
+    ptp.setTimeSource(static_cast<uint8_t>(number("timeSource", 0xa0)));
 
     // The defaults compensate the board's PHY. There is none here.
     ptp.setTimestampOffset(0);
@@ -120,11 +160,9 @@ int main(int argc, char **argv)
     // with a source of time would.
     if (options.count("ahead") != 0)
     {
-        port::timer.set(SimClock::systemNow() + number("ahead", 0) * NS_PER_S);
+        port::timer.set(SimClock::systemNow() + number("ahead") * NS_PER_S);
     }
 
-    const uint32_t syncEvery = 1000u >> -number("sync", -3);
-    const uint32_t announceEvery = 1000u >> -number("announce", -2);
     uint32_t nextSync = static_cast<uint32_t>(millis());
     uint32_t nextAnnounce = nextSync;
     uint32_t nextReport = nextSync;
@@ -138,12 +176,12 @@ int main(int argc, char **argv)
         const uint32_t now = static_cast<uint32_t>(millis());
         if (static_cast<int32_t>(now - nextSync) >= 0)
         {
-            nextSync += syncEvery;
+            nextSync += milliseconds(logSync);
             ptp.syncMessage();
         }
         if (static_cast<int32_t>(now - nextAnnounce) >= 0)
         {
-            nextAnnounce += announceEvery;
+            nextAnnounce += milliseconds(logAnnounce);
             ptp.announceMessage();
         }
         const std::string heard = identity(ptp.getSelectedMaster().grandmasterIdentity);

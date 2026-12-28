@@ -9,11 +9,7 @@
 //   VCLOCK_LOG        a line with the clock's state each time it changes:
 //                     system time, what the clock shows then, rate in ppb
 
-#include <ctime>  // before errqueue.h, which uses timespec
-
 #include <dlfcn.h>
-#include <linux/errqueue.h>
-#include <sys/socket.h>
 #include <sys/timex.h>
 
 #include <cstdio>
@@ -21,6 +17,7 @@
 #include <cstring>
 
 #include "sim_clock.h"
+#include "timestamping.h"
 
 namespace
 {
@@ -31,7 +28,6 @@ constexpr double PPB_PER_TICK_US = 1e5;
 struct State
 {
     SimClock clock;
-    double crystalPpb = 0;
     long freq = 0;
     long tick = NOMINAL_TICK;
     FILE *log = nullptr;
@@ -40,7 +36,7 @@ struct State
     {
         if (const char *ppb = std::getenv("VCLOCK_ERROR_PPB"))
         {
-            crystalPpb = std::atof(ppb);
+            clock.crystalPpb = std::atof(ppb);
         }
         if (const char *path = std::getenv("VCLOCK_LOG"))
         {
@@ -51,8 +47,8 @@ struct State
 
     void steer()
     {
-        clock.setRate(crystalPpb + static_cast<double>(freq) * 1000 / 65536 +
-                      static_cast<double>(tick - NOMINAL_TICK) * PPB_PER_TICK_US);
+        clock.steer(static_cast<double>(freq) * 1000 / 65536 +
+                    static_cast<double>(tick - NOMINAL_TICK) * PPB_PER_TICK_US);
         write();
     }
 
@@ -114,25 +110,16 @@ extern "C" ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
     using Fn = ssize_t (*)(int, struct msghdr *, int);
     static const Fn real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "recvmsg"));
     const ssize_t n = real(fd, msg, flags);
-    if (n < 0)
+    unsigned char *found = n < 0 ? nullptr : timestampsIn(*msg);
+    if (found != nullptr)
     {
-        return n;
-    }
-    for (cmsghdr *c = CMSG_FIRSTHDR(msg); c != nullptr; c = CMSG_NXTHDR(msg, c))
-    {
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPING)
+        scm_timestamping stamps;
+        std::memcpy(&stamps, found, sizeof(stamps));
+        const int64_t system = toNs(stamps.ts[0]);
+        if (system != 0)
         {
-            scm_timestamping stamps;
-            std::memcpy(&stamps, CMSG_DATA(c), sizeof(stamps));
-            const int64_t system =
-                int64_t{stamps.ts[0].tv_sec} * 1000000000 + stamps.ts[0].tv_nsec;
-            if (system != 0)
-            {
-                const int64_t shown = state().clock.at(system);
-                stamps.ts[0].tv_sec = shown / 1000000000;
-                stamps.ts[0].tv_nsec = shown % 1000000000;
-                std::memcpy(CMSG_DATA(c), &stamps, sizeof(stamps));
-            }
+            stamps.ts[0] = toTimespec(state().clock.at(system));
+            std::memcpy(found, &stamps, sizeof(stamps));
         }
     }
     return n;

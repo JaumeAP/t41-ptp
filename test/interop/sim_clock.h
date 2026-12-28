@@ -7,6 +7,19 @@
 #include <cstdint>
 #include <ctime>
 
+inline int64_t toNs(const timespec &t)
+{
+    return int64_t{t.tv_sec} * 1000000000 + t.tv_nsec;
+}
+
+inline timespec toTimespec(int64_t ns)
+{
+    timespec t;
+    t.tv_sec = ns / 1000000000;
+    t.tv_nsec = ns % 1000000000;
+    return t;
+}
+
 class SimClock
 {
 public:
@@ -14,7 +27,7 @@ public:
     {
         timespec t;
         clock_gettime(CLOCK_REALTIME, &t);
-        return int64_t{t.tv_sec} * 1000000000 + t.tv_nsec;
+        return toNs(t);
     }
 
     // What this clock shows when the system's shows `system`.
@@ -30,17 +43,33 @@ public:
         base = value;
     }
 
-    void step(int64_t ns) { base += ns; }
+    void step(int64_t ns)
+    {
+        startFromNow();
+        base += ns;
+    }
 
-    void setRate(double ppb)
+    // Corrects the rate by this much, on top of what the crystal is off by.
+    void steer(double ppb)
+    {
+        startFromNow();
+        ratePpb = crystalPpb + ppb;
+    }
+
+    // How fast it runs by itself. It counts from the next steer() on.
+    double crystalPpb = 0;
+
+    // It showed `base` when the system's showed `reference`, and has run at
+    // this rate since.
+    int64_t reference = systemNow();
+    int64_t base = reference;
+    double ratePpb = 0;
+
+private:
+    void startFromNow()
     {
         const int64_t now = systemNow();
         base = at(now);
         reference = now;
-        ratePpb = ppb;
     }
-
-    int64_t reference = systemNow();
-    int64_t base = reference;
-    double ratePpb = 0;
 };

@@ -19,7 +19,6 @@ namespace port
 // Set before begin().
 extern std::string interfaceName;
 extern uint8_t mac[6];
-extern double crystalPpb;
 
 extern SimClock timer;
 
@@ -72,6 +71,7 @@ private:
     uint8_t dscp = 0;
     std::vector<uint8_t> packet;
     int64_t receivedAt = 0;  // system time, 0 for none
+    bool announceTaken = false;
 };
 
 extern EthernetClass Ethernet;
