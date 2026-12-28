@@ -46,13 +46,6 @@ public:
         feed(msg, recv);
     }
 
-    // On the air at once, as most tests want it: the first listening of a
-    // port that may be master has tests of its own.
-    void begin()
-    {
-        beginOnAir(*this);
-    }
-
     int closeSocketsCalls = 0;
 
 private:
@@ -191,7 +184,7 @@ static void testShortMessagesAreIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Shorter than the common header.
     std::vector<uint8_t> tiny = makeSync(1);
@@ -218,7 +211,7 @@ static void testWrongVersionIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     std::vector<uint8_t> sync = makeSync(1);
     sync[1] = 1;  // PTPv1
@@ -236,7 +229,7 @@ static void testEndToEndSlaveCycle()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A symmetric path of 10 us and a perfectly aligned clock: the offset
     // that comes out is the hardware offset alone.
@@ -284,7 +277,7 @@ static void testDelayResponseForAnotherPortIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     // No filter, so the delay is whatever the last accepted exchange
     // measured, and a refused answer shows as the delay standing still.
     ptp.setDelayFilterLength(1);
@@ -315,7 +308,7 @@ static void testEqualSyncTimestampsDoNotDriveTheServo()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -336,7 +329,7 @@ static void testCoarseOffsetStepsTheTimer()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -365,7 +358,7 @@ static void testPeerDelayCycle()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -429,7 +422,7 @@ static void testTheAnswerCarriesTheRequestsCorrection()
     {
         ptptest::state().reset();
         TestPTP ptp(true, false, false);
-        ptp.begin();
+        beginOnAir(ptp);
 
         std::vector<uint8_t> request = makeDelayRequest(7, requester);
         putCorrection(request, residence);
@@ -452,7 +445,7 @@ static void testTheAnswerCarriesTheRequestsCorrection()
     {
         ptptest::state().reset();
         TestPTP ptp(true, false, true);
-        ptp.begin();
+        beginOnAir(ptp);
 
         std::vector<uint8_t> request = makePeerDelayRequest(9, requester);
         putCorrection(request, residence);
@@ -478,7 +471,7 @@ static void testTheFollowUpsCorrectionLeavesTheDelay()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -542,7 +535,7 @@ static void testAnyPortAnswersAPeerDelayRequest()
     {
         ptptest::state().reset();
         TestPTP ptp(role.master, role.slave, true);
-        ptp.begin();
+        beginOnAir(ptp);
 
         ptp.feed(makePeerDelayRequest(4, requester), 3000000000LL);
 
@@ -592,7 +585,7 @@ static void testAProfileReachesTheWire()
     {
         ptptest::state().reset();
         TestPTP ptp(true, false, false);
-        ptp.begin();
+        beginOnAir(ptp);
         ptp.applyProfile(c.profile);
 
         CHECK_EQ(ptp.getLogSyncInterval(), c.sync);
@@ -633,7 +626,7 @@ static void testSlaveDoesNotAnswerDelayRequests()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     ptp.feed(makeDelayRequest(7, requester), 2000000000LL);
@@ -645,7 +638,7 @@ static void testMasterAnswersDelayRequest()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     const NanoTime recv = 2000000000LL;
@@ -687,7 +680,7 @@ static void testMasterSyncAndFollowUp()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime txTime = 3000000000LL;
     setTxTimestamp(txTime);
@@ -739,7 +732,7 @@ static void testMissingTxTimestampSkipsTheFollowUp()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // The hardware never posts the timestamp.
     ptptest::state().txAvailable = false;
@@ -779,7 +772,7 @@ static void testSlaveMissingTxTimestampSkipsTheExchange()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptp.feed(makeSync(1), base + 10000);
@@ -800,7 +793,7 @@ static void testAnnounceDataset()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.setClockClass(6);
     ptp.setClockAccuracy(0x21);
@@ -859,7 +852,7 @@ static void testAnnounceAndSyncNeedTheMasterRole()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.announceMessage();
     ptp.syncMessage();
@@ -876,7 +869,7 @@ static void testPpsRequiresTheMasterRole()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptp.ppsInterruptTriggered(base, base + 300);
@@ -891,7 +884,7 @@ static void testPpsDrivesTheServoOnAMaster()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime localError = 300;
@@ -913,7 +906,7 @@ static void testTheHardwareClockIsZeroedOnceOnly()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     CHECK_EQ(ptptest::state().writeTimerCalls.size(), 1);
     if (!ptptest::state().writeTimerCalls.empty())
@@ -931,7 +924,7 @@ static void testTheHardwareClockIsZeroedOnceOnly()
 
     // Neither is a port brought back up after the link dropped.
     ptp.end();
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptptest::state().writeTimerCalls.size(), 1);
 }
 
@@ -941,7 +934,7 @@ static void testDelayResponseForAnotherRequestIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -971,7 +964,7 @@ static void testDelayResponseForAnotherPortNumberIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -1001,7 +994,7 @@ static void testDuplicateDelayResponseIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1031,7 +1024,7 @@ static void testSyncSequenceAdvancesWithoutATxTimestamp()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // First exchange: the hardware never posts the timestamp.
     ptptest::state().txAvailable = false;
@@ -1060,7 +1053,7 @@ static void testResetClearsTheMeasurement()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1097,7 +1090,7 @@ static void testResponseToAnAbandonedRequestIsRefused()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
     // The longer path reads as an offset, and these timestamps are those of a
     // clock nobody steps.
@@ -1140,7 +1133,7 @@ static void testNewSyncBlocksTheOvertakenCycle()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1171,7 +1164,7 @@ static void testPeerFollowUpBeforeItsResponseIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -1216,7 +1209,7 @@ static void testClockIdentityIsTheEui64Mapping()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.announceMessage();
 
     CHECK_EQ(ptp.sent.size(), 1);
@@ -1241,7 +1234,7 @@ static void testOtherDomainsAreIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     std::vector<uint8_t> sync = makeSync(1);
@@ -1270,7 +1263,7 @@ static void testOneStepSyncIsAccepted()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1295,7 +1288,7 @@ static void testSequenceIdZeroIsAccepted()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1316,7 +1309,7 @@ static void testPeerDelayRequestIsAnswered()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     const NanoTime recv = 2000000000LL;
@@ -1365,7 +1358,7 @@ static void testPeerDelayRequestNeedsTheP2pRole()
 {
     ptptest::state().reset();
     TestPTP endToEnd(true, false, false);
-    endToEnd.begin();
+    beginOnAir(endToEnd);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     setTxTimestamp(2000030000LL);
@@ -1376,7 +1369,7 @@ static void testPeerDelayRequestNeedsTheP2pRole()
     // Follow_Up carrying a made-up departure time.
     ptptest::state().reset();
     TestPTP peer(true, false, true);
-    peer.begin();
+    beginOnAir(peer);
     ptptest::state().txAvailable = false;
     peer.feed(makePeerDelayRequest(9, requester), 2000000000LL);
     peer.update();
@@ -1390,7 +1383,7 @@ static void testDelayRequestsFollowTheAnnouncedInterval()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1443,7 +1436,7 @@ static void testNonsensicalIntervalIsNotAdopted()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptp.feed(makeSync(1), base + 10000);
@@ -1473,7 +1466,7 @@ static void testEndUndoesBegin()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     setTxTimestamp(3000000000LL);
     ptp.syncMessage();
@@ -1494,7 +1487,7 @@ static void testEndUndoesBegin()
     CHECK_EQ(ptp.closeSocketsCalls, 1);
 
     // And it can be brought back up.
-    ptp.begin();
+    beginOnAir(ptp);
     setTxTimestamp(5000000000LL);
     ptp.syncMessage();
     ptp.update();
@@ -1524,7 +1517,7 @@ static void testIntegralTermIsBounded()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A gain that reaches the limit in a couple of exchanges, so the test
     // does not have to run for the days the default would take.
@@ -1554,7 +1547,7 @@ static void testIntegralTermIsBoundedBelowZeroToo()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setKi(100.0);
 
     // The same fault the other way round: the local clock runs ahead.
@@ -1576,7 +1569,7 @@ static void testFrequencyModeAccumulatorIsBounded()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1612,7 +1605,7 @@ static void testNormalConvergenceIsNotClamped()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A hundred nanoseconds out with the stock gains: nowhere near the
     // limit, and the correction is the plain sum of the three terms.
@@ -1634,7 +1627,7 @@ static void testLockIsLostWhenSyncStops()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1679,7 +1672,7 @@ static void testTimeoutFollowsTheAnnouncedSyncInterval()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
 
@@ -1704,7 +1697,7 @@ static void testSyncAfterATimeoutStartsCleanly()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1739,7 +1732,7 @@ static void testMasterDoesNotTimeOutOnItsOwnSilence()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptp.ppsInterruptTriggered(base, base + 200);
@@ -1759,7 +1752,7 @@ static void testAnnounceCarriesTheWholeDataset()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.setUtcOffsetValid(true);
     ptp.setLeap61(true);
@@ -1810,7 +1803,7 @@ static void testDelayIsTheMinimumOfTheWindow()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     runCycleWithDelay(ptp, 1, base, 10000);
@@ -1829,7 +1822,7 @@ static void testDelayFollowsARealChangeOnceTheWindowTurnsOver()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     // These timestamps are those of a clock nobody steps.
     ptp.setCoarseModeThresholdNs(NS_PER_S);
 
@@ -1852,7 +1845,7 @@ static void testDelayFilterCanBeTurnedOff()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -1869,7 +1862,7 @@ static void testNegativeDelayIsNotStored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime turnaround = 500000000LL;
@@ -1889,7 +1882,7 @@ static void testTimestampOffsetIsAParameter()
 {
     ptptest::state().reset();
     TestPTP master(true, false, false);
-    master.begin();
+    beginOnAir(master);
     master.setTimestampOffset(-500);
 
     const NanoTime tx = 3000000000LL;
@@ -1905,7 +1898,7 @@ static void testTimestampOffsetIsAParameter()
     // And on the measuring side it is the term the offset carries.
     ptptest::state().reset();
     TestPTP slave(false, true, false);
-    slave.begin();
+    beginOnAir(slave);
     slave.setTimestampOffset(0);
 
     const NanoTime base = 1000000000LL;
@@ -1918,7 +1911,7 @@ static void testPeerOffsetCorrectionIsAParameter()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPeerOffsetCorrection(0);
 
     const NanoTime base = 1000000000LL;
@@ -1963,7 +1956,7 @@ static void testFrequencyGainDampsTheStep()
     {
         ptptest::state().reset();
         TestPTP ptp(false, true, false);
-        ptp.begin();
+        beginOnAir(ptp);
         ptp.setKf(gains[run]);
 
         for (int cycle = 0; cycle < 2; cycle++)
@@ -2019,7 +2012,7 @@ static void testTheBestMasterIsChosen()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK(!ptp.hasSelectedMaster());
 
     // A middling master first, then a better one.
@@ -2040,7 +2033,7 @@ static void testTheDatasetDecidesWhenPriorityTies()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Same priority1, better clockClass wins.
     ptp.announce(makeAnnounce(1, kMasterA, 128, /*clockClass=*/248), 0);
@@ -2051,7 +2044,7 @@ static void testTheDatasetDecidesWhenPriorityTies()
     // Same class, fewer steps from the grandmaster wins.
     ptptest::state().reset();
     TestPTP hops(false, true, false);
-    hops.begin();
+    beginOnAir(hops);
     hops.announce(makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/3), 0);
     CHECK_EQ(hops.getSelectedMaster().stepsRemoved, 3);
     std::vector<uint8_t> closer = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/1);
@@ -2069,7 +2062,7 @@ static void testTwoPathsToOneGrandmasterAreComparedByDistance()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Two steps away, and it has not heard yet that the class went to 248.
     std::vector<uint8_t> farther = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/2);
@@ -2082,7 +2075,7 @@ static void testTwoPathsToOneGrandmasterAreComparedByDistance()
     // The other way round the nearer path wins although its class is worse.
     ptptest::state().reset();
     TestPTP nearer(false, true, false);
-    nearer.begin();
+    beginOnAir(nearer);
     nearer.announce(farther, 0);
     nearer.announce(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
     CHECK_EQ(nearer.getSelectedMaster().stepsRemoved, 1);
@@ -2110,7 +2103,7 @@ static void testOnlyTheChosenMasterIsFollowed()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
 
@@ -2133,7 +2126,7 @@ static void testSyncIsFollowedBeforeAnyAnnounceArrives()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A master that sends no Announce is still a master.
     const NanoTime base = 1000000000LL;
@@ -2148,7 +2141,7 @@ static void testAnotherMasterTakesOverWhenTheChosenOneGoesQuiet()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
@@ -2175,7 +2168,7 @@ static void testTheChosenMasterMayDowngradeItself()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A grandmaster locked to GPS, which then loses its reference and
     // says so. It is still the one being followed until something better
@@ -2191,7 +2184,7 @@ static void testDelayResponseFromAnotherMasterIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
@@ -2230,7 +2223,7 @@ static void testEverySyncCorrectsTheClock()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -2264,7 +2257,7 @@ static void testNoOffsetBeforeADelayIsKnown()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -2288,7 +2281,7 @@ static void testReleasingAMasterDoesNotOpenThePort()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
     const NanoTime base = 1000000000LL;
@@ -2318,7 +2311,7 @@ static void testOurOwnAnnounceIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     uint8_t own[8];
     expectedClockID(own);
@@ -2333,7 +2326,7 @@ static void testAPinnedMasterIsTheOnlyOneHeard()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setMasterIdentity(kMasterA);
 
     // The better master on the segment is not the pinned one.
@@ -2359,7 +2352,7 @@ static void testDelayResponseCarriesTheRequestedInterval()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setLogMinDelayReqInterval(3);  // every eight seconds
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
@@ -2376,7 +2369,7 @@ static void testMajorSdoIdIsWrittenAndChecked()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setMajorSdoId(1);
     ptp.announceMessage();
 
@@ -2403,7 +2396,7 @@ static void testPpsOffsetIsAParameter()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPpsOffset(-300);
 
     const NanoTime base = 1000000000LL;
@@ -2420,7 +2413,7 @@ static void testPeerDelayMessagesAskForThePeerGroup()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptp.feed(makeSync(1), base + 10000);
@@ -2439,7 +2432,7 @@ static void testPeerDelayMessagesAskForThePeerGroup()
     // The end-to-end request does not.
     ptptest::state().reset();
     TestPTP endToEnd(false, true, false);
-    endToEnd.begin();
+    beginOnAir(endToEnd);
     endToEnd.feed(makeSync(1), base + 10000);
     endToEnd.feed(makeFollowUp(1, base), 0);
     setTxTimestamp(base + 500000000LL);
@@ -2456,7 +2449,7 @@ static void testOnePeerAnswerAtATime()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
 
@@ -2496,7 +2489,7 @@ static void testSyncFinishesAPendingPeerAnswerFirst()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     ptptest::state().txAvailable = false;
@@ -2522,7 +2515,7 @@ static void testAPeerRequestWaitsForAPendingSyncTimestamp()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // This port's own Pdelay_Req takes the same register: one goes out
     // here and the next is a long way off.
@@ -2558,7 +2551,7 @@ static void testAPeerDelayFloodDoesNotSilenceTheSync()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptptest::state().txAvailable = true;
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
@@ -2585,7 +2578,7 @@ static void testStaleDelaySamplesAreNotUsed()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     // These timestamps are those of a clock nobody steps.
     ptp.setCoarseModeThresholdNs(NS_PER_S);
 
@@ -2613,7 +2606,7 @@ static void testTheServoThresholdsAreParameters()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     // A lock window of a nanosecond: the offset an exchange with no path
@@ -2646,7 +2639,7 @@ static void testEveryParameterReadsBack()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.setClockClass(6);
     ptp.setClockAccuracy(0x21);
@@ -2722,7 +2715,7 @@ static void testAMasterStepsAsideForABetterOne()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(128);
 
     CHECK(ptp.getPortState() == PortState::Master);
@@ -2755,7 +2748,7 @@ static void testAMasterIgnoresAWorseOne()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(10);
 
     ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
@@ -2769,7 +2762,7 @@ static void testTheComparisonCanBeTurnedOff()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setBmcaEnabled(false);
 
     ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/0), 0);
@@ -2782,7 +2775,7 @@ static void testAPortThatIsBothFollowsTheBetterClock()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(128);
 
     CHECK(ptp.getPortState() == PortState::Master);
@@ -2808,7 +2801,7 @@ static void testASlaveListensBeforeItChooses()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Nothing heard yet: anything that arrives is followed, as it was
     // before Announce was parsed at all.
@@ -2833,13 +2826,13 @@ static void testTheStateFollowsTheLifecycle()
     TestPTP ptp(true, false, false);
     CHECK(ptp.getPortState() == PortState::Initializing);
 
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK(ptp.getPortState() == PortState::Master);
 
     ptp.end();
     CHECK(ptp.getPortState() == PortState::Initializing);
 
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK(ptp.getPortState() == PortState::Master);
 }
 
@@ -2850,7 +2843,7 @@ static void testAMasterDoesNotFollowWhileItAnnounces()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(10);
 
     // This port is the better clock, so it is the one announcing. A Sync
@@ -2875,7 +2868,7 @@ static void testOurOwnDatasetChangingDecidesAgain()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(10);
 
     ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
@@ -2897,7 +2890,7 @@ static void testAHeldBackRequestDoesNotSpendItsTurn()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(200);
     ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
@@ -2929,7 +2922,7 @@ static void testAStaleTransmitTimestampIsNotPublished()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A timestamp left in the register by an earlier exchange whose wait
     // gave up before the hardware posted it.
@@ -2952,7 +2945,7 @@ static void testAPassivePortDoesNotAnswerDelayRequests()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(200);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
@@ -2979,7 +2972,7 @@ static void testAnAnnounceFromTooFarAwayIsIgnored()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // 255 steps is what a message that has gone round a loop carries.
     ptp.announce(makeAnnounce(1, kMasterA, 10, 6, 128, /*stepsRemoved=*/255), 0);
@@ -2997,7 +2990,7 @@ static void testTheReferenceOutranksTheSync()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(128);
 
     // A better clock takes the segment, so this port follows it.
@@ -3031,7 +3024,7 @@ static void testASyncCannotBeMistakenForTheReference()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(128);
     ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
 
@@ -3060,7 +3053,7 @@ static void testTheSyncTakesTheClockBackWhenTheReferenceStops()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setPriority1(128);
     ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
 
@@ -3114,7 +3107,7 @@ static void testAStaleTransmitTimestampIsNotUsedAsT3()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Left in the register by an earlier exchange, and nothing will be
     // posted for the request about to go out.
@@ -3142,7 +3135,7 @@ static void testThePpsDoesNotThrowAwayTheMeasuredPathDelay()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A better clock on the segment, so this port follows it while still
     // being the one wired to the reference.
@@ -3176,7 +3169,7 @@ static void testAPeerDelayResponseIsRefusedEndToEnd()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -3209,7 +3202,7 @@ static void testPinningReleasesTheStateWithTheChoice()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A better master on the segment takes this one off the air.
     ptp.announce(makeAnnounce(1, kMasterB, /*priority1=*/0), 0);
@@ -3226,7 +3219,7 @@ static void testPinningReleasesTheStateWithTheChoice()
     // The same on a slave: an Announce has been heard, so a port with no
     // master chosen is Listening, not Slave.
     TestPTP slave(false, true, false);
-    slave.begin();
+    beginOnAir(slave);
     slave.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK(slave.getPortState() == PortState::Slave);
     slave.setMasterIdentity(kMasterA);
@@ -3237,7 +3230,7 @@ static void testABadFirstExchangeIsNotAPath()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime turnaround = 500000000LL;
@@ -3263,7 +3256,7 @@ static void testAPortThatIsBothStillSlavesWithTheComparisonOff()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setBmcaEnabled(false);
 
     // Nothing chosen yet, so it is the master and it announces.
@@ -3319,7 +3312,7 @@ static void testANegativeTimestampKeepsItsValue()
     // packet -- every timestamp taken has timestampOffset added to it,
     // the default is negative, and the clock starts at zero.
     TestPTP master(true, false, false);
-    master.begin();
+    beginOnAir(master);
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     master.feed(makeDelayRequest(7, requester), 100);
     CHECK_EQ(master.sent.size(), 1);
@@ -3344,7 +3337,7 @@ static void testAPeerDelayMasterDoesNotAnswerDelayRequests()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     ptp.feed(makeDelayRequest(7, requester), 1000);
@@ -3372,7 +3365,7 @@ static void testAnEndToEndDelayResponseIsRefusedPeerToPeer()
     // waits: the exchange under test is the one it just sent.
     ptptest::state().randomValue = 5000;
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -3414,7 +3407,7 @@ static void testAPeerFollowUpFromAnotherPortIsIgnored()
     // waits: the exchange under test is the one it just sent.
     ptptest::state().randomValue = 5000;
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -3469,7 +3462,7 @@ static void testAPeerDelayPortMeasuresWithoutASync()
     // Far enough out that one request goes out and the port then waits.
     ptptest::state().randomValue = 5000;
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime pathDelay = 10000;
@@ -3502,7 +3495,7 @@ static void testThePeerDelayRateIsTheConfiguredOne()
     // hands back whole because it is inside the bound it is drawn from.
     ptptest::state().randomValue = 3000;
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setLogMinDelayReqInterval(1);  // one request every two seconds
 
     setTxTimestamp(2000000000LL);
@@ -3538,7 +3531,7 @@ static void testAnAnswerIsNotMixedWithTheNextRequest()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -3575,7 +3568,7 @@ static void testARefusedAnnounceDoesNotEndTheSynchronisation()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     setTxTimestamp(2000);
 
     // A master that sends no Announce is followed.
@@ -3609,7 +3602,7 @@ static void testTheAnnouncedDelayRequestIntervalIsClamped()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     setTxTimestamp(1000);
 
     ptp.setLogMinDelayReqInterval(40);
@@ -3637,7 +3630,7 @@ static void testAPpsStepDoesNotBecomeDrift()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 4000000000LL;
     const NanoTime error = 5000;  // past coarseModeThresholdNs
@@ -3680,7 +3673,7 @@ static void testAReferenceThatCameBackStartsAgain()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 4000000000LL;
     ptp.ppsInterruptTriggered(base, base + 300);
@@ -3711,7 +3704,7 @@ static void testTheDelayRequestDoesNotSpinForItsT3()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -3732,7 +3725,7 @@ static void testAnUnstampedRequestIsGivenUpOnItsDeadline()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     ptptest::state().txAvailable = false;
@@ -3763,7 +3756,7 @@ static void testTheAnnouncedIntervalsAreClamped()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.setLogSyncInterval(40);
     CHECK_EQ(ptp.getLogSyncInterval(), MAX_LOG_INTERVAL);
@@ -3795,11 +3788,11 @@ static void testASecondBeginReinitialisesTheSockets()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptp.closeSocketsCalls, 0);
     CHECK(ptp.getPortState() == PortState::Master);
 
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptp.closeSocketsCalls, 1);
     CHECK(ptp.getPortState() == PortState::Master);
 
@@ -3831,7 +3824,7 @@ static void testOneAnnounceMakesNobodyAMaster()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
     CHECK(!ptp.hasSelectedMaster());
@@ -3856,7 +3849,7 @@ static void testOneAnnounceDoesNotEndTheSynchronisation()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.feed(makeAnnounce(1, kMasterB, 0), 0);
 
     const NanoTime base = 1000000000LL;
@@ -3870,7 +3863,7 @@ static void testEachMasterIsTimedByItsOwnInterval()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     std::vector<uint8_t> slow = makeAnnounce(1, kMasterA, 100);
     slow[33] = 3;  // every eight seconds
@@ -3900,64 +3893,12 @@ static void testAMasterThatGoesOutOfReachIsLeftAtOnce()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.announce(makeAnnounce(1, kMasterB, 200), 0);
     ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
 
     ptp.feed(makeAnnounce(2, kMasterA, 100, 248, 128, /*stepsRemoved=*/255), 0);
-    CHECK(ptp.hasSelectedMaster());
-    CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
-}
-
-// A path that still relays the old class of a grandmaster, and another
-// grandmaster between the old class and the new one: three datasets that each
-// beat the next. The choice used to move with every Announce.
-static void testAnOldPathDoesNotMakeTheChoiceGoRound()
-{
-    ptptest::state().reset();
-    TestPTP ptp(false, true, false);
-    ptp.begin();
-
-    const std::vector<uint8_t> near = makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1);
-    std::vector<uint8_t> old = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/2);
-    old[20] = 0xCC;
-    const std::vector<uint8_t> between = makeAnnounce(1, kMasterB, 128, 7);
-
-    ptp.announce(near, 0);
-    ptp.announce(old, 0);
-    ptp.announce(between, 0);
-    for (int i = 0; i < 3; i++)
-    {
-        ptp.feed(near, 0);
-        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
-        ptp.feed(old, 0);
-        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
-        ptp.feed(between, 0);
-        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
-    }
-}
-
-// More identities than the table has room for push out neither the master in
-// use nor the one behind it.
-static void testInventedMastersPushNobodyOut()
-{
-    ptptest::state().reset();
-    TestPTP ptp(false, true, false);
-    ptp.begin();
-    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
-    ptp.announce(makeAnnounce(1, kMasterB, 200), 0);
-    ptptest::state().millisNow = 2000;
-    ptp.feed(makeAnnounce(2, kMasterB, 200), 0);
-
-    for (int i = 0; i < 50; i++)
-    {
-        const uint8_t invented[8] = {1, 2, 3, 4, 5, 6, 7, (uint8_t)i};
-        ptp.feed(makeAnnounce(1, invented, 0), 0);
-    }
-    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
-    ptptest::state().millisNow = 3001;
-    ptp.update();
     CHECK(ptp.hasSelectedMaster());
     CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
 }
@@ -3968,7 +3909,7 @@ static void testAnAnnounceFromBeforeTheWrapIsForgotten()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
     ptptest::state().millisNow = 600000;
     ptp.update();
@@ -3985,7 +3926,7 @@ static void testNothingOfTheLastMasterIsLeft()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.announce(makeAnnounce(1, kMasterA, 200), 0);
 
     const NanoTime base = 1000000000LL;
@@ -4025,7 +3966,7 @@ static void testTheClockAlreadyFollowedIsNotForgotten()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
     runCycleFrom(ptp, kMasterA, 1, base, 10000);
     ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
@@ -4040,7 +3981,7 @@ static void testAPortListensBeforeItIsMaster()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.PTPBase::begin();
+    ptp.begin();
     CHECK(ptp.getPortState() == PortState::Listening);
     ptp.announceMessage();
     ptp.syncMessage();
@@ -4055,7 +3996,7 @@ static void testAPortListensBeforeItIsMaster()
     // A better clock heard meanwhile: this port is never master at all.
     ptptest::state().reset();
     TestPTP aside(true, false, false);
-    aside.PTPBase::begin();
+    aside.begin();
     aside.feed(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(aside.getPortState() == PortState::Listening);
     aside.feed(makeAnnounce(2, kMasterA, 10), 0);
@@ -4064,7 +4005,7 @@ static void testAPortListensBeforeItIsMaster()
     // A worse one: there is nothing left to wait for.
     ptptest::state().reset();
     TestPTP better(true, true, false);
-    better.PTPBase::begin();
+    better.begin();
     better.announce(makeAnnounce(1, kMasterA, 200), 0);
     CHECK(better.getPortState() == PortState::Master);
 
@@ -4072,7 +4013,7 @@ static void testAPortListensBeforeItIsMaster()
     ptptest::state().reset();
     TestPTP alone(true, false, false);
     alone.setBmcaEnabled(false);
-    alone.PTPBase::begin();
+    alone.begin();
     CHECK(alone.getPortState() == PortState::Master);
 }
 
@@ -4092,7 +4033,7 @@ static void testAClockWithASourceOfItsOwnIsNeverASlave()
     {
         ptptest::state().reset();
         TestPTP ptp(true, true, false);
-        ptp.begin();
+        beginOnAir(ptp);
         ptp.setClockClass(c.clockClass);
         ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
         CHECK(ptp.getPortState() == c.expected);
@@ -4104,7 +4045,7 @@ static void testASlaveOnlyClassIsNeverMaster()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setClockClass(255);
     CHECK(ptp.getPortState() == PortState::Listening);
     ptp.announceMessage();
@@ -4113,7 +4054,7 @@ static void testASlaveOnlyClassIsNeverMaster()
     CHECK(ptp.getPortState() == PortState::Master);
 
     TestPTP both(true, true, false);
-    both.begin();
+    beginOnAir(both);
     both.setClockClass(255);
     CHECK(both.getPortState() == PortState::Slave);
 }
@@ -4123,7 +4064,7 @@ static void testAPinnedMasterIsTheOnlyOneWhoseSyncIsTaken()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setMasterIdentity(kMasterA);
     const NanoTime base = 1000000000LL;
     runCycleFrom(ptp, kMasterB, 1, base, 10000);
@@ -4138,7 +4079,7 @@ static void testOurOwnClockRelayedIsNotABetterOne()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     uint8_t own[8];
     expectedClockID(own);
     std::vector<uint8_t> relayed = makeAnnounce(1, own, 128, 6, 128, /*stepsRemoved=*/1);
@@ -4158,7 +4099,7 @@ static void testTheHalvesOfAnExchangeComeFromOnePort()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
 
     std::vector<uint8_t> sync = makeSync(1);
@@ -4191,7 +4132,7 @@ static void testOurOwnPeerRequestIsNotAnswered()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
     uint8_t own[10] = {0};
     expectedClockID(own);
     own[9] = 1;
@@ -4207,7 +4148,7 @@ static void testTheMessageLengthIsTheMessages()
     const NanoTime base = 1000000000LL;
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Longer than what arrived.
     std::vector<uint8_t> cut = makeSync(1);
@@ -4244,7 +4185,7 @@ static void testATimestampWithTooManyNanosecondsIsDropped()
     const NanoTime base = 1000000000LL;
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     std::vector<uint8_t> sync = makeSync(1);
     std::vector<uint8_t> followUp = makeFollowUp(1, base);
@@ -4270,7 +4211,7 @@ static void testATimeNobodyCanMeasureWithIsNotTaken()
     const NanoTime base = 1000000000LL;
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     std::vector<uint8_t> sync = makeOneStepSync(1, base);
     sync[35] = 2;
@@ -4304,7 +4245,7 @@ static void testTheSyncsCorrectionLeavesTheOffset()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
     const NanoTime path = 10000;
     for (int cycle = 0; cycle < 2; cycle++)
@@ -4331,7 +4272,7 @@ static void testAOneStepPeerIsMeasured()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime t3 = 1000000000LL;
     setTxTimestamp(t3);
     ptp.update();
@@ -4349,7 +4290,7 @@ static void testAnUnansweredRequestLeavesNothingBehind()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
     setTxTimestamp(base + 500000000LL);
     feedSyncPair(ptp, kMasterA, 1, base, base + 10000);
@@ -4372,7 +4313,7 @@ static void testAGivenUpPeerExchangeTakesItsT5WithIt()
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
     ptp.setDelayFilterLength(1);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
 
     ptptest::state().randomValue = 500;
@@ -4404,7 +4345,7 @@ static void testADelayAboveASecondIsNotAPath()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 100000000000LL;
     runSlaveCycle(ptp, 1, base, base + 10000 + 2 * NS_PER_S, base, base + 10001);
     CHECK_EQ(ptp.getDelay(), 0);
@@ -4420,7 +4361,7 @@ static void testAStepDoesNotGoIntoThePathDelay()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
 
     const NanoTime base = 1000000000LL;
@@ -4449,7 +4390,7 @@ static void testAStepEndsThePeerExchangesUnderWay()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setDelayFilterLength(1);
     ptptest::state().randomValue = 500;
 
@@ -4497,7 +4438,7 @@ static void testTheTimescaleFollowsTheClockClass()
     {
         ptptest::state().reset();
         TestPTP ptp(true, false, false);
-        ptp.begin();
+        beginOnAir(ptp);
         ptp.setClockClass(c.clockClass);
         ptp.announceMessage();
         CHECK_EQ(ptp.sent.size(), 1);
@@ -4514,7 +4455,7 @@ static void testAReferenceGoneIsNotBackWhenTheTimeWraps()
 {
     ptptest::state().reset();
     TestPTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
     const NanoTime base = 1000000000LL;
     ptp.ppsInterruptTriggered(base, base + 300);
     ptptest::state().millisNow = EXTERNAL_REFERENCE_TIMEOUT_MS + 1;
@@ -4534,7 +4475,7 @@ static void testLosingTheMasterLeavesThePeerExchangeAlone()
 {
     ptptest::state().reset();
     TestPTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     ptp.setLogMinDelayReqInterval(7);  // one request in this test
     const NanoTime base = 1000000000LL;
     ptptest::state().randomValue = 100000;
@@ -4559,7 +4500,7 @@ static void testAStepByTheReferenceIsNotDriftForTheSync()
 {
     ptptest::state().reset();
     TestPTP ptp(true, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
     std::vector<uint8_t> announce = makeAnnounce(1, kMasterA, 10);
     announce[33] = 3;
     ptp.announce(announce, 0);
@@ -4627,8 +4568,6 @@ void runPtpBaseTests()
     testOneAnnounceDoesNotEndTheSynchronisation();
     testEachMasterIsTimedByItsOwnInterval();
     testAMasterThatGoesOutOfReachIsLeftAtOnce();
-    testAnOldPathDoesNotMakeTheChoiceGoRound();
-    testInventedMastersPushNobodyOut();
     testAnAnnounceFromBeforeTheWrapIsForgotten();
     testNothingOfTheLastMasterIsLeft();
     testTheClockAlreadyFollowedIsNotForgotten();

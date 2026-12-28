@@ -8,6 +8,8 @@
 // dataset comparison of 1588 §9.3, on its own so that the AES67 macOS
 // driver's core can include it without the board coming with it.
 #include "ptp-bmca.h"
+// The masters heard, and the numbers they are timed by: MIN_LOG_INTERVAL,
+// MAX_LOG_INTERVAL and ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS.
 #include "ptp-foreign-masters.h"
 
 // How much this library says on the serial port: 0 silent, 1 the normal
@@ -102,12 +104,6 @@ constexpr NanoTime MAX_PATH_DELAY_NS = NS_PER_S;
 // requestingPortIdentity of a response.
 constexpr uint16_t PORT_NUMBER = 1;
 
-// The range 1588 allows for a logMessageInterval carrying a real
-// interval. A Delay_Resp naming anything outside it is not describing a
-// rate this implementation should follow.
-constexpr int8_t MIN_LOG_INTERVAL = -7;
-constexpr int8_t MAX_LOG_INTERVAL = 7;
-
 // The most this library will ever ask the timer to change its rate by,
 // in nanoseconds per second: 100 ppm, which is already three times the
 // worst a crystal drifts and the same figure the controller uses to
@@ -176,13 +172,6 @@ constexpr unsigned long SYNC_FOLLOW_UP_TIMEOUT_MS = 10;
 // departure times are, and the same rule holds: only one message at a
 // time may be owed the register.
 constexpr unsigned long DELAY_REQUEST_TIMEOUT_MS = 10;
-
-// How many Announce intervals may pass before the master that was chosen
-// counts as gone and the choice is made again.
-//
-// Also how many of its own intervals a port that may be master listens for
-// after begin() before it takes the segment (IEEE 1588-2008 §9.2.6.11).
-constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
 
 // Where this port stands, in the terms 1588 uses.
 //
