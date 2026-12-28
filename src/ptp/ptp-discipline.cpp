@@ -26,10 +26,11 @@ void PTPBase::resetServo()
 
 // A delay below zero is not a path, it is a bad exchange: one of the four
 // timestamps did not belong with the others. Storing it would hand the
-// minimum filter a value nothing can beat for the length of the window.
+// minimum filter a value nothing can beat for the length of the window. Nor is
+// one above a second a path: see MAX_PATH_DELAY_NS.
 bool PTPBase::recordDelaySample(NanoTime delay)
 {
-    if (delay < 0)
+    if (delay < 0 || delay > MAX_PATH_DELAY_NS)
     {
         return false;
     }

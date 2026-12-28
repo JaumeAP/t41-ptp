@@ -77,6 +77,11 @@ struct StubState
     bool endFrameResult = true;
     // How many bytes a frame write accepts, -1 for all of them.
     int frameWriteLimit = -1;
+    // How many bytes a read of a frame or a datagram gives at most, -1 for all
+    // that are asked for.
+    int readLimit = -1;
+    // Whether what arrives has a receive timestamp.
+    bool rxTimestamps = true;
     Datagram currentFrame;       // what parseFrame() last handed out
     SentFrame frameUnderConstruction;
 

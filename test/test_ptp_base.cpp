@@ -4248,8 +4248,229 @@ static void testOurOwnPeerRequestIsNotAnswered()
     CHECK_EQ(ptp.sent.size(), 0);
 }
 
+// ---------------------------------------- what a message says of itself
+
+// IEEE 1588-2008 §13.3.2.4: a message is as long as its messageLength says.
+static void testTheMessageLengthIsTheMessages()
+{
+    const NanoTime base = 1000000000LL;
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    // Longer than what arrived.
+    std::vector<uint8_t> cut = makeSync(1);
+    cut[3] = 45;
+    ptp.feed(cut, base + 10000);
+    CHECK(!ptp.isSyncReceiptValid());
+    // Shorter than any Sync, whatever comes after it.
+    cut[3] = 43;
+    ptp.feed(cut, base + 10000);
+    CHECK(!ptp.isSyncReceiptValid());
+
+    // A Delay_Resp of 44 octets, the right ones after it.
+    setTxTimestamp(base + 500000000LL);
+    feedSyncPair(ptp, kMasterA, 1, base, base + 10000);
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp), base + 500010000LL);
+    putSource(response, kMasterA);
+    response[3] = 44;
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 0);
+
+    // And a whole one with padding behind it, which is how every short
+    // message comes in over Ethernet.
+    response[3] = 54;
+    response.resize(60, 0xAA);
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// §5.3.3: the nanoseconds are always below 10^9.
+static void testATimestampWithTooManyNanosecondsIsDropped()
+{
+    const NanoTime base = 1000000000LL;
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    std::vector<uint8_t> sync = makeSync(1);
+    std::vector<uint8_t> followUp = makeFollowUp(1, base);
+    followUp[40] = 0x3B;  // 1000000000
+    followUp[41] = 0x9A;
+    followUp[42] = 0xCA;
+    followUp[43] = 0x00;
+    ptp.feed(sync, base + 10000);
+    ptp.feed(followUp, 0);
+    ptp.update();
+    CHECK_EQ(ptp.sent.size(), 0);
+    followUp[42] = 0xC9;  // 999999999
+    followUp[43] = 0xFF;
+    ptp.feed(followUp, 0);
+    ptp.update();
+    CHECK_EQ(ptp.sent.size(), 1);
+}
+
+// 2^33 seconds and more: clamped to the edge of 64 bits it was measured, as a
+// path of 146 years.
+static void testATimeNobodyCanMeasureWithIsNotTaken()
+{
+    const NanoTime base = 1000000000LL;
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    std::vector<uint8_t> sync = makeOneStepSync(1, base);
+    sync[35] = 2;
+    ptp.feed(sync, base + 10000);
+    CHECK(!ptp.isSyncReceiptValid());
+
+    std::vector<uint8_t> followUp = makeFollowUp(2, base);
+    followUp[34] = 0xff;
+    ptp.feed(makeSync(2), base + 10000);
+    ptp.feed(followUp, 0);
+    ptp.update();
+    CHECK_EQ(ptp.sent.size(), 0);
+
+    ptp.feed(makeFollowUp(2, base), 0);
+    setTxTimestamp(base + 500000000LL);
+    ptp.update();
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp), base + 500010000LL);
+    response[35] = 2;
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 0);
+    response[35] = 0;
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// §11.2: the corrections of the Sync and of its Follow_Up. A transparent
+// clock that kept the Sync 3 us and wrote it there made the path longer.
+static void testTheSyncsCorrectionLeavesTheOffset()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+    const NanoTime path = 10000;
+    for (int cycle = 0; cycle < 2; cycle++)
+    {
+        const NanoTime t1 = base + cycle * NS_PER_S;
+        std::vector<uint8_t> sync = makeSync((uint16_t)cycle);
+        putCorrection(sync, 3000);
+        std::vector<uint8_t> followUp = makeFollowUp((uint16_t)cycle, t1);
+        putCorrection(followUp, 400);
+        ptp.feed(sync, t1 + path + 3400);
+        ptp.feed(followUp, 0);
+        setTxTimestamp(t1 + 500000000LL);
+        ptp.update();
+        ptp.feed(makeResponse(9, lastSentSequenceID(ptp), t1 + 500000000LL + path), 0);
+        ptp.update();
+    }
+    CHECK_EQ(ptp.getDelay(), path);
+    CHECK_EQ(ptp.getOffset(), HW_OFFSET);
+}
+
+// §11.4.3, a one-step responder: no Pdelay_Resp_Follow_Up, and the time it held
+// the request in the correctionField.
+static void testAOneStepPeerIsMeasured()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, true);
+    ptp.begin();
+    const NanoTime t3 = 1000000000LL;
+    setTxTimestamp(t3);
+    ptp.update();
+    std::vector<uint8_t> response = makeResponse(3, lastSentSequenceID(ptp), 0);
+    response[6] = 0;
+    putCorrection(response, 1000000);
+    ptp.feed(response, t3 + 2 * 10000 + 1000000);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// The T3 of a request that nobody answered, with the answer to the next one,
+// whose own T3 the hardware never gave.
+static void testAnUnansweredRequestLeavesNothingBehind()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+    setTxTimestamp(base + 500000000LL);
+    feedSyncPair(ptp, kMasterA, 1, base, base + 10000);
+
+    ptptest::state().txAvailable = false;
+    feedSyncPair(ptp, kMasterA, 2, base + NS_PER_S, base + NS_PER_S + 10000);
+    CHECK_EQ(ptp.sent.size(), 2);
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp),
+                                                 base + NS_PER_S + 500010000LL);
+    putSource(response, kMasterA);
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 0);
+}
+
+// Peer to peer, T5 of an exchange given up went with the T3, T4 and T6 of the
+// next, and that of the next with the one after, for good.
+static void testAGivenUpPeerExchangeTakesItsT5WithIt()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, true);
+    ptp.setDelayFilterLength(1);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+
+    ptptest::state().randomValue = 500;
+    ptp.update();  // the request goes out and no T3 comes
+    uint16_t sequenceID = lastSentSequenceID(ptp);
+    ptp.feed(makeResponse(3, sequenceID, base + 10000), base + 21000);
+    ptp.feed(makePdelayRespFollowUp(sequenceID, base + 11000), 0);
+    ptptest::state().millisNow = 10;
+    ptp.update();
+
+    for (int i = 1; i < 3; i++)
+    {
+        const NanoTime t3 = base + i * NS_PER_S;
+        ptptest::state().millisNow = (unsigned long)i * 1000;
+        setTxTimestamp(t3);
+        ptp.update();
+        sequenceID = lastSentSequenceID(ptp);
+        // The two halves of the answer in two passes.
+        ptp.feed(makeResponse(3, sequenceID, t3 + 10000), t3 + 21000);
+        ptp.update();
+        ptp.feed(makePdelayRespFollowUp(sequenceID, t3 + 11000), 0);
+        ptp.update();
+        CHECK_EQ(ptp.getDelay(), 10000);
+    }
+}
+
+// Half of a ten-second step of the clock is no path.
+static void testADelayAboveASecondIsNotAPath()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    const NanoTime base = 100000000000LL;
+    runSlaveCycle(ptp, 1, base, base + 10000 + 2 * NS_PER_S, base, base + 10001);
+    CHECK_EQ(ptp.getDelay(), 0);
+    runSlaveCycle(ptp, 2, base, base + NS_PER_S, base, base + NS_PER_S);
+    CHECK_EQ(ptp.getDelay(), NS_PER_S);
+}
+
 void runPtpBaseTests()
 {
+    testTheMessageLengthIsTheMessages();
+    testATimestampWithTooManyNanosecondsIsDropped();
+    testATimeNobodyCanMeasureWithIsNotTaken();
+    testTheSyncsCorrectionLeavesTheOffset();
+    testAOneStepPeerIsMeasured();
+    testAnUnansweredRequestLeavesNothingBehind();
+    testAGivenUpPeerExchangeTakesItsT5WithIt();
+    testADelayAboveASecondIsNotAPath();
     testOneAnnounceMakesNobodyAMaster();
     testOneAnnounceDoesNotEndTheSynchronisation();
     testEachMasterIsTimedByItsOwnInterval();

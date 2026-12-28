@@ -307,6 +307,12 @@ bool PTPBase::delayRequestMessage()
     outstandingRequestSequenceID = delayRequestSequenceID;
     requestOutstanding = true;
     delayResponseSeen = false;
+    // Nothing of the exchange before. The T3 of a request nobody answered
+    // stayed, and was paired with the answer to this one.
+    t3updated = false;
+    t4updated = false;
+    t5updated = false;
+    t6updated = false;
     requestT1 = t1;
     requestT2 = t2;
     for (int i = 0; i < 10; i++)
@@ -331,6 +337,7 @@ void PTPBase::abandonDelayRequest()
     requestOutstanding = false;
     delayResponseSeen = false;
     t4updated = false;
+    t5updated = false;
     t6updated = false;
 }
 

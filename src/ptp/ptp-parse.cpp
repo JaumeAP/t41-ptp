@@ -32,6 +32,23 @@ static bool sentBy(const uint8_t *buf, const uint8_t *portIdentity)
     return true;
 }
 
+// The nanoseconds member of a Timestamp is always below 10^9 (IEEE 1588-2008
+// §5.3.3). One that is not says nothing, and it used to be measured as the last
+// nanosecond of its second.
+static bool nanosecondsAreValid(const uint8_t *buf)
+{
+    const uint32_t ns = (uint32_t{buf[40]} << 24) | (uint32_t{buf[41]} << 16) |
+                        (uint32_t{buf[42]} << 8) | uint32_t{buf[43]};
+    return ns < static_cast<uint32_t>(NS_PER_S);
+}
+
+// Whether the timestamp is one a NanoTime can be measured with. See
+// MAX_USABLE_SECONDS.
+static bool canBeMeasured(const uint8_t *buf)
+{
+    return bufferToNanoTime(buf) < MAX_USABLE_SECONDS * NS_PER_S;
+}
+
 void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv_ts)
 {
     // Nothing is read before the common header is known to be there.
@@ -39,6 +56,17 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     {
         return;
     }
+
+    // The message ends where its messageLength says, and what the transport
+    // carries after that is padding (IEEE 1588-2008 §13.3.2.4). It was never
+    // looked at: a Delay_Resp cut off after 44 octets and padded to the
+    // Ethernet minimum had its requestingPortIdentity read out of the padding.
+    const int messageLength = (buf[2] << 8) | buf[3];
+    if (messageLength > size)
+    {
+        return;
+    }
+    size = messageLength;
 
     const uint8_t messageType = buf[0] & 0x0f;
     const uint8_t sdoId = (buf[0] >> 4) & 0x0f;
@@ -59,6 +87,11 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     // §9.3.2.5), and only the Announce used to be looked at: a peer-delay port
     // answered its own Pdelay_Req and measured the link to itself.
     if (fromOurselves(buf))
+    {
+        return;
+    }
+    // Every message handled below carries a Timestamp in the same place.
+    if (size >= PTP_SYNC_LEN && !nanosecondsAreValid(buf))
     {
         return;
     }
@@ -260,6 +293,13 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     const uint8_t twoStepFlag = buf[6] & 0x02;
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
 
+    // Two-step, the originTimestamp of the Sync is at best an estimate and
+    // nothing is measured with it.
+    if (twoStepFlag == 0 && !canBeMeasured(buf))
+    {
+        return;
+    }
+
     // Sequence ID zero is a sequence ID like any other: it is where a
     // master that has just started counts from, and it comes round again
     // every 65536 messages. Both were dropped before.
@@ -283,6 +323,7 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     {
         // T1 arrives in the Follow_Up.
         syncCycleActive = true;
+        syncCorrection = bufferToCorrection(buf);
     }
     else
     {
@@ -320,11 +361,16 @@ void PTPBase::parseFollowUpMessage(const uint8_t *buf)
     // Delay_Req for a Sync that has already been answered, and keeps a
     // Follow_Up to a one-step Sync out. The port is compared as well as the
     // sequence ID: see syncSourceIdentity.
-    if(syncCycleActive && sequenceID == syncSequenceID && sentBy(buf, syncSourceIdentity))
+    if(syncCycleActive && sequenceID == syncSequenceID && sentBy(buf, syncSourceIdentity) &&
+       canBeMeasured(buf))
     {
         syncCycleActive = false;
         syncPairMatched = true;
-        setT1(addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf)));
+        // The corrections of both halves: a transparent clock on the path may
+        // write in either (IEEE 1588-2008 §11.2). Only the Follow_Up's used to
+        // be taken.
+        setT1(addSaturating(addSaturating(bufferToNanoTime(buf), syncCorrection),
+                            bufferToCorrection(buf)));
         if (logging > 1)
         {
             Serial.printf("T1 corrected by %" PRId64 "\n", bufferToCorrection(buf));
@@ -365,13 +411,22 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
     const bool answersOurRequest = requestOutstanding &&
                                    sequenceID == outstandingRequestSequenceID &&
                                    (p2p || sentBy(buf, requestMasterIdentity));
-    if (answersOurRequest && requestingPortIdentityMatches(buf))
+    if (answersOurRequest && requestingPortIdentityMatches(buf) && canBeMeasured(buf))
     {
         // One answer per request: a duplicate no longer overwrites T4.
         requestOutstanding = false;
         // Only the peer-delay exchange has a Follow_Up to order, and it
-        // has to come from the port that sent this answer.
-        delayResponseSeen = p2p;
+        // has to come from the port that sent this answer. One-step there is
+        // none: the time the peer held the request is in the correctionField
+        // (IEEE 1588-2008 §11.4.3), so it left when it arrived. The Follow_Up
+        // was waited for, and no delay was ever measured to such a peer.
+        const bool twoStep = (buf[6] & 0x02) != 0;
+        delayResponseSeen = p2p && twoStep;
+        if (p2p && !twoStep)
+        {
+            t5 = bufferToNanoTime(buf);
+            t5updated = true;
+        }
         for (int i = 0; i < 10; i++)
         {
             peerResponderIdentity[i] = buf[20 + i];
@@ -408,7 +463,8 @@ void PTPBase::parseDelayResponseFollowUpMessage(const uint8_t *buf)
     const bool followsOurResponse = delayResponseSeen && sequenceID == outstandingRequestSequenceID;
     // From the peer that sent the Pdelay_Resp, and not merely from
     // somebody who saw it go by. See peerResponderIdentity.
-    if (followsOurResponse && sentBy(buf, peerResponderIdentity) && requestingPortIdentityMatches(buf))
+    if (followsOurResponse && sentBy(buf, peerResponderIdentity) &&
+        requestingPortIdentityMatches(buf) && canBeMeasured(buf))
     {
         delayResponseSeen = false;
         // Added, not subtracted, and for the same reason T1 adds the
