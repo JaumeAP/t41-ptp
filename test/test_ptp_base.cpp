@@ -40,10 +40,12 @@ public:
         parsePTPMessage(msg.data(), (int)msg.size(), ts);
     }
 
-    // The same Announce twice: one alone makes nobody a master.
-    void announce(const std::vector<uint8_t> &msg, NanoTime recv)
+    // An Announce and another like it: one alone makes nobody a master. The
+    // number of the second is far from the ones the tests count with.
+    void announce(std::vector<uint8_t> msg, NanoTime recv)
     {
         feed(msg, recv);
+        msg[30] ^= 0x80;
         feed(msg, recv);
     }
 
@@ -2009,6 +2011,19 @@ static void runCycleFrom(TestPTP &ptp, const uint8_t *identity, uint16_t sequenc
     ptp.update();
 }
 
+// One Sync pair with no answer to whatever request it starts.
+static void feedSyncPair(TestPTP &ptp, const uint8_t *identity, uint16_t sequenceID, NanoTime t1,
+                         NanoTime t2)
+{
+    std::vector<uint8_t> sync = makeSync(sequenceID);
+    putSource(sync, identity);
+    std::vector<uint8_t> followUp = makeFollowUp(sequenceID, t1);
+    putSource(followUp, identity);
+    ptp.feed(sync, t2);
+    ptp.feed(followUp, 0);
+    ptp.update();
+}
+
 static void testTheBestMasterIsChosen()
 {
     ptptest::state().reset();
@@ -3217,14 +3232,142 @@ static void testPinningReleasesTheStateWithTheChoice()
     CHECK(!ptp.hasSelectedMaster());
     CHECK(ptp.getPortState() == PortState::Master);
 
-    // The same on a slave: an Announce has been heard, so a port with no
-    // master chosen is Listening, not Slave.
+    // The same on a slave, which starts again as after begin(): the pinned
+    // master may be one that sends no Announce.
     TestPTP slave(false, true, false);
     beginOnAir(slave);
     slave.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK(slave.getPortState() == PortState::Slave);
     slave.setMasterIdentity(kMasterA);
-    CHECK(slave.getPortState() == PortState::Listening);
+    CHECK(!slave.hasSelectedMaster());
+    CHECK(slave.getPortState() == PortState::Slave);
+}
+
+// A pinned master that sends no Announce was followed only if none had been
+// chosen before it.
+static void testAPinnedMasterNeedsNoAnnounce()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.setMasterIdentity(kMasterA);
+    const NanoTime base = 1000000000LL;
+    runCycleFrom(ptp, kMasterB, 1, base, 20000);
+    CHECK_EQ(ptp.getDelay(), 0);
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    CHECK_EQ(ptp.getDelay(), 10000);
+
+    // And with the other one lost before the pin is set, or taken off.
+    for (const bool pinned : {true, false})
+    {
+        ptptest::state().reset();
+        TestPTP late(false, true, false);
+        beginOnAir(late);
+        late.announce(makeAnnounce(1, kMasterB, 100), 0);
+        ptptest::state().millisNow = 3001;
+        late.update();
+        CHECK(late.getPortState() == PortState::Listening);
+        if (pinned)
+        {
+            late.setMasterIdentity(kMasterA);
+        }
+        else
+        {
+            late.clearMasterIdentity();
+        }
+        CHECK(late.getPortState() == PortState::Slave);
+        runCycleFrom(late, kMasterA, 1, base, 10000);
+        CHECK_EQ(late.getDelay(), 10000);
+    }
+}
+
+// With no master chosen, the Sync of anybody is taken, and nothing kept from
+// one clock may be measured against another. A is 50 us ahead of B.
+static void testNoTwoClocksAreMeasuredTogether()
+{
+    const NanoTime base = 1000000000LL;
+    const NanoTime apart = 50000;
+    for (const bool pinned : {true, false})
+    {
+        ptptest::state().reset();
+        TestPTP ptp(false, true, false);
+        beginOnAir(ptp);
+        runCycleFrom(ptp, kMasterA, 1, base, 10000);
+        CHECK_EQ(ptp.getDelay(), 10000);
+        if (pinned)
+        {
+            ptp.setMasterIdentity(kMasterB);
+        }
+        setTxTimestamp(base + NS_PER_S + 500000000LL);
+        feedSyncPair(ptp, kMasterB, 1, base + NS_PER_S - apart, base + NS_PER_S + 30000);
+        if (!pinned)
+        {
+            // Chosen when its Sync is the last one taken.
+            ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
+        }
+        feedSyncPair(ptp, kMasterB, 2, base + 2 * NS_PER_S - apart, base + 2 * NS_PER_S + 30000);
+        // The path to B has never been measured.
+        CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 0);
+        CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 0);
+    }
+
+    // The request for A's pair does not go out once B's Sync has come.
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    std::vector<uint8_t> sync = makeSync(1);
+    putSource(sync, kMasterA);
+    ptp.feed(sync, base + 10000);
+    std::vector<uint8_t> followUp = makeFollowUp(1, base);
+    putSource(followUp, kMasterA);
+    ptp.feed(followUp, 0);
+    std::vector<uint8_t> other = makeSync(7);
+    putSource(other, kMasterB);
+    ptp.feed(other, base + 90000);
+    setTxTimestamp(base + 500000000LL);
+    ptp.update();
+    CHECK_EQ(countSentOfType(ptp, 1), 0);
+}
+
+// §9.3.2.5 asks for two Announces, and one that the network delivers twice is
+// one.
+static void testARepeatedAnnounceIsOne()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    CHECK(!ptp.hasSelectedMaster());
+    ptp.feed(makeAnnounce(2, kMasterA, 100), 0);
+    CHECK(ptp.hasSelectedMaster());
+}
+
+// reset() clears what was measured. A port that was the master of the segment
+// goes on being it, and one that stood aside looks again before it takes it.
+static void testAResetDoesNotTakeTheMasterOffTheAir()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, false);
+    ptp.begin();
+    ptptest::state().millisNow = 6001;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Master);
+    ptp.reset();
+    CHECK(ptp.getPortState() == PortState::Master);
+
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
+    CHECK(ptp.getPortState() == PortState::Passive);
+    ptp.reset();
+    CHECK(ptp.getPortState() == PortState::Listening);
+
+    // Brought up again it starts from the beginning.
+    ptptest::state().millisNow = 20000;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Master);
+    ptp.begin();
+    CHECK(ptp.getPortState() == PortState::Listening);
 }
 
 static void testABadFirstExchangeIsNotAPath()
@@ -3806,19 +3949,6 @@ static void testASecondBeginReinitialisesTheSockets()
 }
 
 // ------------------------------------------- the foreign masters, §9.3.2
-
-// One Sync pair with no answer to whatever request it starts.
-static void feedSyncPair(TestPTP &ptp, const uint8_t *identity, uint16_t sequenceID, NanoTime t1,
-                         NanoTime t2)
-{
-    std::vector<uint8_t> sync = makeSync(sequenceID);
-    putSource(sync, identity);
-    std::vector<uint8_t> followUp = makeFollowUp(sequenceID, t1);
-    putSource(followUp, identity);
-    ptp.feed(sync, t2);
-    ptp.feed(followUp, 0);
-    ptp.update();
-}
 
 // IEEE 1588-2008 §9.3.2.5: a second Announce within four of its intervals.
 static void testOneAnnounceMakesNobodyAMaster()
@@ -4726,6 +4856,10 @@ static void testTheLockOnTheReferenceIsNotTheNetworks()
 
 void runPtpBaseTests()
 {
+    testAPinnedMasterNeedsNoAnnounce();
+    testNoTwoClocksAreMeasuredTogether();
+    testARepeatedAnnounceIsOne();
+    testAResetDoesNotTakeTheMasterOffTheAir();
     testTheLockOnTheReferenceIsNotTheNetworks();
     testAnyNumberOfPortsAgreeOnOneMaster();
     testABetterMasterFindsRoom();

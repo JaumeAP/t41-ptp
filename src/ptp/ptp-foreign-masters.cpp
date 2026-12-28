@@ -5,11 +5,13 @@
 namespace t41ptp
 {
 
-void ForeignMasterTable::record(const MasterDataset &dataset, uint32_t now, uint32_t intervalMs)
+void ForeignMasterTable::record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
+                                uint32_t intervalMs)
 {
     Record newest;
     newest.used = true;
     newest.dataset = dataset;
+    newest.sequenceID = sequenceID;
     newest.heardAt = now;
     newest.intervalMs = intervalMs;
 
@@ -18,6 +20,12 @@ void ForeignMasterTable::record(const MasterDataset &dataset, uint32_t now, uint
     {
         if (r.used && sameSource(r.dataset, dataset))
         {
+            // The same message delivered twice, not a second one. The number
+            // comes round, so an old record says nothing about it.
+            if (r.sequenceID == sequenceID && !isFree(r, now))
+            {
+                return;
+            }
             newest.qualified = qualifies(r, newest);
             slot = &r;
             break;

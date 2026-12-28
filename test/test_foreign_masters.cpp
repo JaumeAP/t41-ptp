@@ -22,11 +22,12 @@ static MasterDataset masterNamed(uint8_t name, uint8_t priority1)
     return d;
 }
 
-// One Announce of a master.
+// One Announce of a master, each with a sequence ID of its own.
 static void hear(ForeignMasterTable &table, const MasterDataset &dataset, uint32_t now,
                  uint32_t intervalMs)
 {
-    table.record(dataset, now, intervalMs);
+    static uint16_t sequenceID = 0;
+    table.record(dataset, sequenceID++, now, intervalMs);
 }
 
 // The name of the best, or zero with none.
@@ -141,6 +142,51 @@ static void testInventedMastersPushNobodyOut()
     CHECK_EQ(bestOf(table, 3001), 2);
 }
 
+// With no room left the worst goes, whoever spoke last, and a newcomer worse
+// than all of them is not recorded.
+static void testTheWorstMakesRoom()
+{
+    ForeignMasterTable table;
+    for (int i = 0; i < 2; i++)
+    {
+        for (uint8_t name = 1; name <= ForeignMasterTable::MAX_RECORDS; name++)
+        {
+            hear(table, masterNamed(name, (uint8_t)(100 + name)), name, 1000);
+        }
+    }
+    const uint8_t worst = 100 + ForeignMasterTable::MAX_RECORDS;
+    // Twice, as every one of these: a record of its own would make it a master.
+    hear(table, masterNamed(50, worst + 1), 20, 1000);
+    hear(table, masterNamed(50, worst + 1), 20, 1000);
+    // This one takes the record of the worst, and the first seven stay.
+    hear(table, masterNamed(51, 90), 20, 1000);
+    hear(table, masterNamed(51, 90), 20, 1000);
+    CHECK_EQ(bestOf(table, 20), 51);
+    for (uint8_t name = 1; name < ForeignMasterTable::MAX_RECORDS; name++)
+    {
+        MasterDataset gone = masterNamed(name == 1 ? 51 : (uint8_t)(name - 1), 0);
+        gone.stepsRemoved = 255;
+        hear(table, gone, 20, 1000);
+        CHECK_EQ(bestOf(table, 20), name);
+    }
+    MasterDataset last = masterNamed(ForeignMasterTable::MAX_RECORDS - 1, 0);
+    last.stepsRemoved = 255;
+    hear(table, last, 20, 1000);
+    CHECK_EQ(bestOf(table, 20), 0);
+}
+
+// The same message twice is one, until it is too old to be the same.
+static void testARepeatedSequenceIdIsNotASecondAnnounce()
+{
+    ForeignMasterTable table;
+    table.record(masterNamed(1, 100), 7, 0, 1000);
+    table.record(masterNamed(1, 100), 7, 4000, 1000);
+    CHECK_EQ(bestOf(table, 4000), 0);
+    table.record(masterNamed(1, 100), 7, 4001, 1000);
+    table.record(masterNamed(1, 100), 8, 4001, 1000);
+    CHECK_EQ(bestOf(table, 4001), 1);
+}
+
 // A record is kept for four of the longest intervals there are, 128 s each.
 // Kept for longer it would look fresh when millis() comes round, after 49.7
 // days.
@@ -172,5 +218,7 @@ void runForeignMasterTests()
     testAPathOf255StepsIsNoCandidate();
     testAnOldPathDoesNotMakeTheChoiceGoRound();
     testInventedMastersPushNobodyOut();
+    testTheWorstMakesRoom();
+    testARepeatedSequenceIdIsNotASecondAnnounce();
     testAnOldRecordIsDropped();
 }

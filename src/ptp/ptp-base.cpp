@@ -520,8 +520,9 @@ void PTPBase::reset()
     masterEverSelected = false;
     selectedMaster = MasterDataset();
     // Whoever was on the segment has been forgotten, so this port listens
-    // before it takes it.
-    listening = bmcaEnabled;
+    // before it takes it. Not one that is its master already: that one went
+    // off the air for three announce intervals.
+    listening = bmcaEnabled && portState != PortState::Master;
     listeningSinceMillis = millis();
     delayValid = false;
     logSyncIntervalFromMaster = 0;

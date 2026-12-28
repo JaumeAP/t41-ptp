@@ -895,12 +895,14 @@ static void testAnAnnounceWithATlvIsTaken()
     std::vector<uint8_t> announce = makeAnnounce(1, identity, 100);
     announce.resize(100, 0);
     announce[3] = 100;
+    std::vector<uint8_t> second = announce;
+    second[31] = 2;
 
     ptptest::state().reset();
     l3PTP overUdp(false, true, false);
     beginOnAir(overUdp);
     pushDatagram(kGeneralEndpoint, announce, 0);
-    pushDatagram(kGeneralEndpoint, announce, 0);
+    pushDatagram(kGeneralEndpoint, second, 0);
     overUdp.update();
     CHECK(overUdp.hasSelectedMaster());
 
@@ -908,7 +910,7 @@ static void testAnAnnounceWithATlvIsTaken()
     l2PTP overEthernet(false, true, false);
     beginOnAir(overEthernet);
     pushFrame(makeVlanFrame(announce, 100), 0);
-    pushFrame(makeVlanFrame(announce, 100), 0);
+    pushFrame(makeVlanFrame(second, 100), 0);
     overEthernet.update();
     CHECK(overEthernet.hasSelectedMaster());
 }

@@ -191,7 +191,8 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
     const int8_t announced = (int8_t)buf[33];
     const bool usable = announced >= MIN_LOG_INTERVAL && announced <= MAX_LOG_INTERVAL;
     const unsigned long interval = logIntervalToMillis(usable ? announced : logAnnounceInterval);
-    foreignMasters.record(candidate, static_cast<uint32_t>(millis()),
+    const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
+    foreignMasters.record(candidate, sequenceID, static_cast<uint32_t>(millis()),
                           static_cast<uint32_t>(interval));
     followBestMaster();
 }
@@ -238,6 +239,14 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     if (twoStepFlag == 0 && !readTimestamp(buf, origin))
     {
         return;
+    }
+
+    // Until a master is chosen the Sync of anybody is taken. One from another
+    // port starts again: T1, T2 and the path delay of two clocks measured
+    // together are the difference between the clocks.
+    if (syncReceiptValid && !samePort(sourcePort(buf), syncExchange.source))
+    {
+        forgetParent();
     }
 
     // Sequence ID zero is a sequence ID like any other: it is where a

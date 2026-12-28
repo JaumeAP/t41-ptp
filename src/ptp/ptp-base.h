@@ -521,6 +521,7 @@ private:
     bool fromPinnedMaster(const uint8_t *buf) const;
     void parseAnnounceMessage(const uint8_t *buf);
     void followBestMaster();
+    void startChoosingAgain();
     void forgetParent();
     MasterDataset ownDataset() const;
     void updatePortState();
