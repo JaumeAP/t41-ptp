@@ -297,8 +297,8 @@ void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
         return;
     }
 
-    // What the servo leaves to the rate comes off the edge just measured, as
-    // it does off the Sync's T2, so that the next one does not read it as
+    // What the servo leaves to the rate goes into the edge just measured, as
+    // it does into the Sync's T2, so that the next one does not read it as
     // drift.
     //
     // Which of the two holds that edge depends on whether another has arrived

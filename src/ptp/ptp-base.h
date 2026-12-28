@@ -575,10 +575,10 @@ private:
     // from a Sync in the first place.
     // Answers what the servo decided. A step has been applied by then, to
     // the clock and to every timestamp read off it: see stepClock(). What is
-    // left to the rate has not, and the caller has to take
-    // offsetCorrectionNs off its own local timestamp when stepClock is
-    // false, so that the next one is measured against where the clock will
-    // be. The two callers own a different one each.
+    // left to the rate has not, and when stepClock is false the caller has
+    // to add offsetCorrectionNs to its own local timestamp, so that the next
+    // one is measured against where the clock will be. The two callers own a
+    // different one each.
     t41ptp::ServoOutcome updateController(NanoTime refDiff, NanoTime localDiff);
     void updateDelay();
     void resetServo();
