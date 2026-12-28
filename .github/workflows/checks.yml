@@ -1,4 +1,9 @@
-# The checks that need no board: the host tests, and this library against ptp4l.
+# The checks that need no board: the gate, the parser under a guided fuzzer, and
+# this library against ptp4l.
+#
+# The system is named, and not the latest one: it decides which ptp4l this is
+# checked against, and from linuxptp 4.4 on, Ubuntu's package confines ptp4l with
+# AppArmor to files that test/interop/run.py does not use.
 #
 # The board build stays out. It wants PlatformIO and hundreds of megabytes of a
 # Teensy toolchain; `scripts/gate.sh --board` runs it on a machine that has them.
@@ -14,7 +19,7 @@ permissions:
 
 jobs:
   host-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       # v4.3.1. The submodule, libraries/Time, is for the board only.
@@ -22,11 +27,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Host tests
-        run: make -C test EXTRA_CXXFLAGS=-Werror
+      - name: Host tests, analysers, sanitizers and fuzzer
+        run: AES67_ANALYSE=1 scripts/gate.sh
+
+      - name: Guided fuzzer
+        run: make -C test fuzz-libfuzzer CXX=clang++
 
   ptp4l:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       # v4.3.1
@@ -36,7 +44,7 @@ jobs:
 
       # The distribution's package, run as the separate program it is.
       - name: linuxptp
-        run: sudo apt-get update && sudo apt-get install -y linuxptp
+        run: sudo apt-get update && sudo apt-get install -y linuxptp && ptp4l -v
 
       # Every scenario, and each again with the library broken, which has to
       # fail. Root is for the network namespaces.

@@ -131,14 +131,16 @@ Its assertions cover the message parsers and their length guards, the end-to-end
 
 It needs PlatformIO on the path (`PIO=` overrides the command). Nothing it produces is versioned; `make -C test clean` removes it along with the host binary.
 
-`test/interop/run.py` runs this library against ptp4l, the daemon of linuxptp, on Linux and without a board: following it, leading it, end to end and peer to peer, choosing the same master as it does, and leaving other domains alone. Each runs in network namespaces of its own with software timestamps, and `--broken` runs each again with a fault put into the library, which it has to notice:
+`test/interop/run.py` runs this library against ptp4l, the daemon of linuxptp, on Linux and without a board: following it, also over a path of 5 ms, leading it, end to end and peer to peer, choosing the same master as it does, and leaving other domains alone. Each runs in network namespaces of its own with software timestamps, and `--broken` runs each again with a fault put into the library, which it has to notice:
 
     sudo apt install linuxptp
     sudo python3 test/interop/run.py --broken
 
+It is run on Ubuntu 24.04, with linuxptp 4.0. The package of 26.04, linuxptp 4.4, has an AppArmor profile that keeps ptp4l from the files of this check, which are in `/tmp`. There, add the line `/tmp/t41ip-*/** rwmk,` to `/etc/apparmor.d/local/usr.sbin.ptp4l` and load it with `sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.ptp4l`. That comes from reading the profile: the check has not been run there.
+
 What it cannot say anything about is the board: its hardware timestamps, and how close two boards get.
 
-`.github/workflows/checks.yml` runs the host tests and this check on every pull request and on `main`.
+`.github/workflows/checks.yml` runs the gate below with `AES67_ANALYSE=1`, the parser under libFuzzer, and this check on every pull request and on `main`.
 
 `scripts/gate.sh` is the gate: it runs the host tests with `-Werror`, the analysers, the sanitizers and the parser fuzzer with `AES67_ANALYSE=1`, and the board build with `--board` when PlatformIO is there. The monorepo's own gate calls it along with every other package's.
 
