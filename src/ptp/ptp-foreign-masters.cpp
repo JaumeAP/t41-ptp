@@ -6,15 +6,15 @@ namespace t41ptp
 {
 
 void ForeignMasterTable::record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
-                                uint32_t intervalMs, uint32_t timeoutMs)
+                                const AnnounceTiming &timing)
 {
     Record newest;
     newest.used = true;
     newest.dataset = dataset;
     newest.sequenceID = sequenceID;
     newest.heardAt = now;
-    newest.intervalMs = intervalMs;
-    newest.timeoutMs = timeoutMs;
+    newest.intervalMs = timing.intervalMs;
+    newest.timeoutMs = timing.timeoutMs;
 
     Record *slot = nullptr;
     for (Record &r : records)
@@ -34,7 +34,7 @@ void ForeignMasterTable::record(const MasterDataset &dataset, uint16_t sequenceI
     }
     if (slot == nullptr)
     {
-        slot = makeRoom(dataset, now);
+        slot = makeRoom(dataset, now, timing.ownIntervalMs);
     }
     if (slot != nullptr)
     {
@@ -127,10 +127,16 @@ bool ForeignMasterTable::hasBetterPath(const Record &r, uint32_t now) const
 // Those that are no master yet go before those that are, so a flood of invented
 // identities pushes out neither the master in use nor the one waiting behind
 // it.
+//
+// Nor may they hold every record: one that has been heard once goes, whatever
+// it announces, when the window has passed at the interval of this port, which
+// a domain has in common. Eight single messages naming the longest interval
+// there is kept a real master out for 512 s.
 ForeignMasterTable::Record *ForeignMasterTable::makeRoom(const MasterDataset &newcomer,
-                                                         uint32_t now)
+                                                         uint32_t now, uint32_t ownIntervalMs)
 {
     const Record *keep = findBest(now);
+    Record *overdue = nullptr;
     Record *victim = nullptr;
     for (Record &r : records)
     {
@@ -138,10 +144,18 @@ ForeignMasterTable::Record *ForeignMasterTable::makeRoom(const MasterDataset &ne
         {
             return &r;
         }
+        if (!r.qualified && now - r.heardAt > ownIntervalMs * WINDOW_INTERVALS)
+        {
+            overdue = &r;
+        }
         if (&r != keep && (victim == nullptr || goesBefore(r, *victim, now)))
         {
             victim = &r;
         }
+    }
+    if (overdue != nullptr)
+    {
+        return overdue;
     }
     return victim != nullptr && isWorse(victim->dataset, newcomer) ? victim : nullptr;
 }

@@ -50,11 +50,21 @@ extern uint32_t ENET_ATINC;
 extern uint32_t ENET_ATPER;
 extern uint32_t ENET_ATCOR;
 
-// The interrupt gate the PPS snapshot in update() takes. Nothing on the
-// host runs in an interrupt, so both are no-ops here; the board's core
-// defines them as macros.
+// The interrupt gate of the reference's timestamps. Nothing on the host runs
+// in an interrupt; the board's core defines both as macros. An interrupt that
+// was waiting runs when the gate opens, and a test can say here what it does.
+namespace ptptest
+{
+inline void (*onInterrupts)() = nullptr;
+}
 inline void noInterrupts() {}
-inline void interrupts() {}
+inline void interrupts()
+{
+    if (ptptest::onInterrupts != nullptr)
+    {
+        ptptest::onInterrupts();
+    }
+}
 
 class IPAddress
 {

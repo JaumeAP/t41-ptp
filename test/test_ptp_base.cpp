@@ -14,6 +14,7 @@
 
 #include "ptp/ptp-base.h"
 #include "ptp_messages.h"
+#include "stubs/Arduino.h"
 #include "stubs/stub_state.h"
 #include "test_harness.h"
 
@@ -3229,9 +3230,16 @@ static void testPinningReleasesTheStateWithTheChoice()
     // out of it goes with it. Dropping the choice alone left the port
     // Passive with nothing left to release it: it never announced again,
     // and the pinned master was the only thing that could have freed it.
+    //
+    // It listens first, as after reset(): the better master is still there.
     ptp.setMasterIdentity(kMasterA);
     CHECK(!ptp.hasSelectedMaster());
+    CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0);
+    CHECK(ptp.getPortState() == PortState::Listening);
+    ptptest::state().millisNow = 6001;
+    ptp.update();
     CHECK(ptp.getPortState() == PortState::Master);
+    ptptest::state().millisNow = 0;
 
     // The same on a slave, which starts again as after begin(): the pinned
     // master may be one that sends no Announce.
@@ -3242,6 +3250,68 @@ static void testPinningReleasesTheStateWithTheChoice()
     slave.setMasterIdentity(kMasterA);
     CHECK(!slave.hasSelectedMaster());
     CHECK(slave.getPortState() == PortState::Slave);
+}
+
+// Setting or taking off the pin beside a better master that is still there. The
+// port went on the air until it had heard that master twice more.
+static void testThePinDoesNotPutAPortOnTheAir()
+{
+    for (const bool slaveToo : {false, true})
+    {
+        for (const bool pinned : {false, true})
+        {
+            ptptest::state().reset();
+            TestPTP ptp(true, slaveToo, false);
+            beginOnAir(ptp);
+            ptp.announce(makeAnnounce(1, kMasterB, 10), 0);
+            const PortState aside = slaveToo ? PortState::Slave : PortState::Passive;
+            CHECK(ptp.getPortState() == aside);
+
+            if (pinned)
+            {
+                ptp.setMasterIdentity(kMasterB);
+            }
+            else
+            {
+                ptp.clearMasterIdentity();
+            }
+            CHECK(ptp.getPortState() == PortState::Listening);
+            ptp.announceMessage();
+            CHECK_EQ(countSentOfType(ptp, 11), 0);
+            ptp.announce(makeAnnounce(2, kMasterB, 10), 0);
+            CHECK(ptp.getPortState() == aside);
+        }
+
+        // The one that is the master of the segment stays on the air.
+        ptptest::state().reset();
+        TestPTP ptp(true, slaveToo, false);
+        beginOnAir(ptp);
+        ptp.announce(makeAnnounce(1, kMasterB, 200), 0);
+        CHECK(ptp.getPortState() == PortState::Master);
+        ptp.setMasterIdentity(kMasterA);
+        CHECK(ptp.getPortState() == PortState::Master);
+        ptp.clearMasterIdentity();
+        CHECK(ptp.getPortState() == PortState::Master);
+    }
+}
+
+// The lock on a clock that sends no Announce ends with the pin on another one.
+static void testThePinEndsTheLockOnTheClockBefore()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    ptp.setTimestampOffset(0);
+    const NanoTime base = 1000000000LL;
+    for (uint16_t i = 1; i <= 4; i++)
+    {
+        runCycleFrom(ptp, kMasterA, i, base + i * NS_PER_S, 10000);
+    }
+    CHECK(ptp.getLockCount() > 0);
+    CHECK(ptp.isSyncReceiptValid());
+    ptp.setMasterIdentity(kMasterB);
+    CHECK_EQ(ptp.getLockCount(), 0);
+    CHECK(!ptp.isSyncReceiptValid());
 }
 
 // A pinned master that sends no Announce was followed only if none had been
@@ -3310,6 +3380,50 @@ static void testNoTwoClocksAreMeasuredTogether()
         feedSyncPair(ptp, kMasterB, 2, base + 2 * NS_PER_S - apart, base + 2 * NS_PER_S + 30000);
         // The path to B has never been measured.
         CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 0);
+        CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 0);
+    }
+
+    // A stops, and B is heard five seconds later. A had asked for a request
+    // every 128 s, and its path is 50 us shorter.
+    for (const bool pinned : {true, false})
+    {
+        ptptest::state().reset();
+        TestPTP ptp(false, true, false);
+        beginOnAir(ptp);
+        runCycleFrom(ptp, kMasterA, 1, base, 10000);
+        ptptest::state().randomValue = 200000;
+        // The answer to the first of these names the rate, and the second is
+        // the one that waits by it.
+        for (uint16_t i = 2; i <= 3; i++)
+        {
+            ptptest::state().millisNow = (i - 1) * 2000UL;
+            const NanoTime at = base + (i - 1) * NS_PER_S;
+            setTxTimestamp(at + 500000000LL);
+            feedSyncPair(ptp, kMasterA, i, at, at + 10000);
+            std::vector<uint8_t> response =
+                makeResponse(9, lastSentSequenceID(ptp), at + 500010000LL);
+            putSource(response, kMasterA);
+            response[33] = 7;
+            ptp.feed(response, 0);
+            ptp.update();
+        }
+        const size_t adjustments = ptptest::state().adjustFreqCalls.size();
+        const size_t requests = countSentOfType(ptp, 1);
+        CHECK_EQ(requests, 3);
+
+        ptptest::state().millisNow = 9000;
+        ptp.update();
+        CHECK(!ptp.isSyncReceiptValid());
+        if (pinned)
+        {
+            ptp.setMasterIdentity(kMasterB);
+        }
+        const NanoTime later = base + 6 * NS_PER_S;
+        setTxTimestamp(later + 500000000LL);
+        feedSyncPair(ptp, kMasterB, 1, later, later + 60000);
+        CHECK_EQ(countSentOfType(ptp, 1), requests + 1);
+        feedSyncPair(ptp, kMasterB, 2, later + NS_PER_S, later + NS_PER_S + 60000);
+        CHECK_EQ(ptptest::state().adjustFreqCalls.size(), adjustments);
         CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 0);
     }
 
@@ -3801,6 +3915,40 @@ static void testAPpsStepDoesNotBecomeDrift()
 
     // The fine mode always writes a rate; what it writes is nothing.
     CHECK_EQ(ptp.getOffset(), 0);
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
+    if (!ptptest::state().adjustFreqCalls.empty())
+    {
+        CHECK_EQ(ptptest::state().adjustFreqCalls[0], 0.0);
+    }
+}
+
+// An edge read off the clock just before the step, while the one before it is
+// being measured. Only the older of the two moved with the clock, and the step
+// was measured as the drift between them.
+static void testAnEdgeDuringTheStepMovesWithIt()
+{
+    ptptest::state().reset();
+    static TestPTP *port = nullptr;
+    static const NanoTime base = 4000000000LL;
+    static const NanoTime error = 5000;
+    TestPTP ptp(true, false, false);
+    port = &ptp;
+    beginOnAir(ptp);
+
+    ptp.ppsInterruptTriggered(base, base + error);
+    ptp.update();
+    ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + error);
+    ptptest::onInterrupts = [] {
+        ptptest::onInterrupts = nullptr;
+        port->ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S + error);
+    };
+    ptp.update();
+    CHECK(ptptest::onInterrupts == nullptr);
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
+
+    ptp.update();
+    CHECK_EQ(ptp.getOffset(), 0);
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
     CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
     if (!ptptest::state().adjustFreqCalls.empty())
     {
@@ -4922,8 +5070,36 @@ static void testEachBoardDrawsItsOwnNumbers()
     CHECK(seedOf(1, 7) != seedOf(1, 8));
 }
 
+// The same with masters that could be followed, heard once each and naming the
+// longest interval there is: they held every record for 512 s.
+static void testMastersHeardOnceMakeRoom()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    ptp.setLogAnnounceInterval(0);
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        const uint8_t invented[8] = {1, 2, 3, 0xFF, 0xFE, 4, 5, i};
+        std::vector<uint8_t> forged = makeAnnounce(1, invented, 0);
+        forged[33] = 7;
+        ptp.feed(forged, 0);
+    }
+    for (uint16_t second = 1; second <= 6; second++)
+    {
+        ptptest::state().millisNow = second * 1000UL;
+        ptp.feed(makeAnnounce(second, kMasterA, 100), 0);
+        CHECK_EQ(ptp.hasSelectedMaster(), second == 6);
+    }
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+}
+
 void runPtpBaseTests()
 {
+    testMastersHeardOnceMakeRoom();
+    testAnEdgeDuringTheStepMovesWithIt();
+    testThePinDoesNotPutAPortOnTheAir();
+    testThePinEndsTheLockOnTheClockBefore();
     testTheAnnounceTimeoutHasARandomPart();
     testEachBoardDrawsItsOwnNumbers();
     testAPinnedMasterNeedsNoAnnounce();

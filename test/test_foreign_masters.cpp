@@ -22,13 +22,23 @@ static MasterDataset masterNamed(uint8_t name, uint8_t priority1)
     return d;
 }
 
+// Timed by its interval, with no random part, and heard by a port that announces
+// once a second.
+static t41ptp::AnnounceTiming timedBy(uint32_t intervalMs)
+{
+    t41ptp::AnnounceTiming timing;
+    timing.intervalMs = intervalMs;
+    timing.timeoutMs = intervalMs * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS;
+    timing.ownIntervalMs = 1000;
+    return timing;
+}
+
 // One Announce of a master, each with a sequence ID of its own.
 static void hear(ForeignMasterTable &table, const MasterDataset &dataset, uint32_t now,
                  uint32_t intervalMs)
 {
     static uint16_t sequenceID = 0;
-    table.record(dataset, sequenceID++, now, intervalMs,
-                 intervalMs * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS);
+    table.record(dataset, sequenceID++, now, timedBy(intervalMs));
 }
 
 // The name of the best, or zero with none.
@@ -176,15 +186,39 @@ static void testTheWorstMakesRoom()
     CHECK_EQ(bestOf(table, 20), 0);
 }
 
+// Heard once, a record holds its place for four intervals of the port that
+// hears it, whatever interval and dataset it names; heard twice, for its own.
+static void testARecordHeardOnceDoesNotHoldItsPlace()
+{
+    for (int times = 1; times <= 2; times++)
+    {
+        ForeignMasterTable table;
+        for (int i = 0; i < times; i++)
+        {
+            for (uint8_t name = 1; name <= ForeignMasterTable::MAX_RECORDS; name++)
+            {
+                hear(table, masterNamed(name, 0), 0, 128000);
+            }
+        }
+        const int best = times == 1 ? 0 : 1;
+        hear(table, masterNamed(50, 100), 4000, 1000);
+        hear(table, masterNamed(50, 100), 4000, 1000);
+        CHECK_EQ(bestOf(table, 4000), best);
+        hear(table, masterNamed(50, 100), 4001, 1000);
+        hear(table, masterNamed(50, 100), 4001, 1000);
+        CHECK_EQ(bestOf(table, 4001), times == 1 ? 50 : best);
+    }
+}
+
 // The same message twice is one, until it is too old to be the same.
 static void testARepeatedSequenceIdIsNotASecondAnnounce()
 {
     ForeignMasterTable table;
-    table.record(masterNamed(1, 100), 7, 0, 1000, 3000);
-    table.record(masterNamed(1, 100), 7, 4000, 1000, 3000);
+    table.record(masterNamed(1, 100), 7, 0, timedBy(1000));
+    table.record(masterNamed(1, 100), 7, 4000, timedBy(1000));
     CHECK_EQ(bestOf(table, 4000), 0);
-    table.record(masterNamed(1, 100), 7, 4001, 1000, 3000);
-    table.record(masterNamed(1, 100), 8, 4001, 1000, 3000);
+    table.record(masterNamed(1, 100), 7, 4001, timedBy(1000));
+    table.record(masterNamed(1, 100), 8, 4001, timedBy(1000));
     CHECK_EQ(bestOf(table, 4001), 1);
 }
 
@@ -220,6 +254,7 @@ void runForeignMasterTests()
     testAnOldPathDoesNotMakeTheChoiceGoRound();
     testInventedMastersPushNobodyOut();
     testTheWorstMakesRoom();
+    testARecordHeardOnceDoesNotHoldItsPlace();
     testARepeatedSequenceIdIsNotASecondAnnounce();
     testAnOldRecordIsDropped();
 }

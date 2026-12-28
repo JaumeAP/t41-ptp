@@ -37,6 +37,18 @@ constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
 namespace t41ptp
 {
 
+// What an Announce is timed by, in milliseconds.
+struct AnnounceTiming
+{
+    // The interval its port announces at.
+    uint32_t intervalMs = 0;
+    // How long that port may be silent from now on. The caller draws it anew
+    // each time.
+    uint32_t timeoutMs = 0;
+    // The interval of the port that hears it.
+    uint32_t ownIntervalMs = 0;
+};
+
 class ForeignMasterTable
 {
 public:
@@ -55,10 +67,9 @@ public:
     // Takes the newest Announce of a port, better or worse than its last one.
     // With no room left, that of a port not known yet is taken in place of a
     // worse one or not at all. The sequence ID tells a second Announce from the
-    // first delivered twice. The timeout is how long the port may be silent
-    // from now on, which the caller draws anew each time.
+    // first delivered twice.
     void record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
-                uint32_t intervalMs, uint32_t timeoutMs);
+                const AnnounceTiming &timing);
 
     // The best qualified master alive, or a null pointer.
     //
@@ -91,7 +102,7 @@ private:
     static bool isWorse(const MasterDataset &a, const MasterDataset &b);
     const Record *findBest(uint32_t now) const;
     bool hasBetterPath(const Record &r, uint32_t now) const;
-    Record *makeRoom(const MasterDataset &newcomer, uint32_t now);
+    Record *makeRoom(const MasterDataset &newcomer, uint32_t now, uint32_t ownIntervalMs);
 
     Record records[MAX_RECORDS];
 };

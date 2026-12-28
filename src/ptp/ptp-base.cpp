@@ -397,6 +397,33 @@ void PTPBase::followBestMaster()
     updatePortState();
 }
 
+// Another set of masters to choose from: after reset(), or with another pin.
+void PTPBase::startChoosingAgain()
+{
+    // The choice is gone, so the state that came out of it is too, and what
+    // was measured against that master. Dropping masterSelected on its own
+    // left the port where the last comparison had put it: a master-only port
+    // that had stood aside stayed Passive, and nothing brings a Passive port
+    // back without a selected master to release -- so it never announced
+    // again, and the pinned master it was waiting for was the only thing that
+    // could ever have freed it.
+    foreignMasters.clear();
+    masterSelected = false;
+    selectedMaster = MasterDataset();
+    // None of these has been chosen yet: a pinned master that sends no
+    // Announce was never followed when another had been chosen before.
+    masterEverSelected = false;
+    // Whoever was on the segment has been forgotten, so this port listens
+    // before it takes it: setting the pin put one that had stood aside on the
+    // air beside the better master. Not one that is its master already: that
+    // one went off the air for three announce intervals.
+    listening = bmcaEnabled && portState != PortState::Master;
+    listeningSinceMillis = millis();
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
+    forgetParent();
+    updatePortState();
+}
+
 // Drops what was measured against one master before another is followed.
 //
 // None of it used to go. The first pair of the new master was measured against
@@ -413,11 +440,18 @@ void PTPBase::forgetParent()
     // Peer to peer the delay is that of the link, whichever master is behind.
     if (!p2p)
     {
-        delayValid = false;
-        delaySampleCount = 0;
-        delaySampleIndex = 0;
-        nextDelayRequestMillis = millis();
+        forgetDelay();
     }
+}
+
+// Drops the path delay, and has the next request go out at once.
+void PTPBase::forgetDelay()
+{
+    delayExchange = DelayExchange();
+    delayValid = false;
+    delaySampleCount = 0;
+    delaySampleIndex = 0;
+    nextDelayRequestMillis = millis();
 }
 
 // The master's Sync going quiet, which ends the lock.
@@ -431,7 +465,18 @@ void PTPBase::serviceSyncReceipt()
     if (slave && syncReceiptValid &&
         (millis() - lastSyncMillis) > syncReceiptTimeoutMillis())
     {
-        syncReceiptLost();
+        // With no master chosen the next Sync may be another clock's, and
+        // nothing will say that it is: the exchange that names the port has
+        // gone. Its first pairs were corrected with the path to the one
+        // before, for as long as that one had asked for between requests.
+        if (masterSelected)
+        {
+            syncReceiptLost();
+        }
+        else
+        {
+            forgetParent();
+        }
         if (logging)
         {
             Serial.println("No Sync received, lock lost");
@@ -502,9 +547,6 @@ void PTPBase::reset()
         seedRandom();
     }
 
-    syncExchange = SyncExchange();
-    delayExchange = DelayExchange();
-
     ppsupdated = false;
     ppsT1 = 0;
     ppsT2 = 0;
@@ -516,36 +558,18 @@ void PTPBase::reset()
     // before, so after a reset getLockCount() still reported the lock the
     // discarded state had reached and getOffset() still returned a
     // measurement taken against timestamps that no longer exist.
-    logMinDelayReqInterval = 0;
-    nextDelayRequestMillis = millis();
-    foreignMasters.clear();
-    masterSelected = false;
-    masterEverSelected = false;
-    selectedMaster = MasterDataset();
-    // Whoever was on the segment has been forgotten, so this port listens
-    // before it takes it. Not one that is its master already: that one went
-    // off the air for three announce intervals.
-    listening = bmcaEnabled && portState != PortState::Master;
-    listeningSinceMillis = millis();
-    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
-    delayValid = false;
-    logSyncIntervalFromMaster = 0;
+    //
+    // Peer to peer the delay goes too, which another choice of master
+    // leaves alone.
+    forgetDelay();
     lastSyncMillis = millis();
-    syncReceiptValid = false;
-    delaySampleCount = 0;
-    delaySampleIndex = 0;
     peerResponsePending = false;
     syncFollowUpPending = false;
     currentOffset = 0;
     currentDelay = 0;
     servo = t41ptp::ServoState();
 
-    // With no master chosen any more, a port that was Slave or Passive is
-    // neither.
-    if (initialised)
-    {
-        updatePortState();
-    }
+    startChoosingAgain();
 }
 
 // This port's own dataset, as its Announce would carry it: what the
