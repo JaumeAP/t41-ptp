@@ -3992,6 +3992,8 @@ static void testAnEdgeDuringAFineCorrectionChangesNothing()
         TestPTP ptp(true, false, false);
         port = &ptp;
         beginOnAir(ptp);
+        // A correction left out is a drift of 100 ns in the second.
+        ptp.setFreqModeThresholdNsps(50.0);
         ptp.ppsInterruptTriggered(base, base + 100);
         ptp.update();
         ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + 100);
