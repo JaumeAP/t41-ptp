@@ -4538,8 +4538,56 @@ static void testAStepEndsThePeerExchangesUnderWay()
     CHECK_EQ(countSentOfType(ptp, 10), 0);
 }
 
+// §7.6.2.4, Table 5: classes 13, 14, 58 and 193 distribute the ARB timescale,
+// and the ptpTimescale flag is FALSE for them.
+static void testTheTimescaleFollowsTheClockClass()
+{
+    const struct
+    {
+        uint8_t clockClass;
+        uint8_t flags;
+    } cases[] = {{6, 0x08},  {7, 0x08},  {13, 0},     {14, 0},
+                 {52, 0x08}, {58, 0},    {187, 0x08}, {193, 0},
+                 {248, 0x08}};
+    for (const auto &c : cases)
+    {
+        ptptest::state().reset();
+        TestPTP ptp(true, false, false);
+        ptp.begin();
+        ptp.setClockClass(c.clockClass);
+        ptp.announceMessage();
+        CHECK_EQ(ptp.sent.size(), 1);
+        if (!ptp.sent.empty())
+        {
+            CHECK_EQ(ptp.sent[0].data[7], c.flags);
+        }
+    }
+}
+
+// millis() comes round after 49.7 days. The reference that had gone was taken
+// for one that was there, and its next edge was measured against the last.
+static void testAReferenceGoneIsNotBackWhenTheTimeWraps()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, false);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+    ptp.ppsInterruptTriggered(base, base + 300);
+    ptptest::state().millisNow = EXTERNAL_REFERENCE_TIMEOUT_MS + 1;
+    ptp.update();
+    ptptest::state().millisNow = 100;
+    ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + 300);
+    ptp.update();
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 0);
+    ptp.ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S + 300);
+    ptp.update();
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
+}
+
 void runPtpBaseTests()
 {
+    testTheTimescaleFollowsTheClockClass();
+    testAReferenceGoneIsNotBackWhenTheTimeWraps();
     testAStepDoesNotGoIntoThePathDelay();
     testAStepEndsThePeerExchangesUnderWay();
     testTheMessageLengthIsTheMessages();

@@ -131,7 +131,14 @@ void PTPBase::announceMessage()
     initPTPMessage(buf, size, type, announceServerSequenceID++, control);
     // flagField octet 1, bit by bit: leap61, leap59, currentUtcOffsetValid,
     // PTPTimescale, timeTraceable, frequencyTraceable.
-    buf[7] = 0x08
+    //
+    // The timescale is what the clockClass says it is: ARB for an
+    // application-specific source, 13, its holdover, 14, and what 14 degrades
+    // to, 58 and 193 (IEEE 1588-2008 §7.6.2.4, Table 5). The flag was set for
+    // those as well, and told a slave that such a time of day was TAI.
+    const bool arbitraryTimescale =
+        clockClass == 13 || clockClass == 14 || clockClass == 58 || clockClass == 193;
+    buf[7] = (arbitraryTimescale ? 0x00 : 0x08)
            | (leap61 ? 0x01 : 0x00)
            | (leap59 ? 0x02 : 0x00)
            | (utcOffsetValid ? 0x04 : 0x00)

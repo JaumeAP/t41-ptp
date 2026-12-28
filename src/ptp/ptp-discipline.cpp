@@ -328,8 +328,8 @@ void PTPBase::ppsInterruptTriggered(NanoTime pps_ts, NanoTime local_ts){
 	if(!initialised || !master){
 		return;
 	}
-	// Live, not merely seen once. externalReferenceSeen never expires, so
-	// after the pin had been silent long enough for the network to take
+	// Live, not merely seen once: externalReferenceSeen stands until the
+	// next update(). After the pin had been silent long enough for the network to take
 	// the clock back, the edge that brought the reference in again was
 	// measured against the pair from before the silence -- a step the Sync
 	// path made in the meantime read as drift over the whole gap. A

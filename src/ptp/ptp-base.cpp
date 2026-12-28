@@ -467,6 +467,16 @@ void PTPBase::serviceExternalReference()
     // has it, rather than a whole pass through loop() later.
     serviceTxTimestamps();
 
+    // A reference that has gone is forgotten, or it would be back for three
+    // seconds every time millis() comes round to when its last edge was, 49.7
+    // days later. With the interrupt held off: an edge may come in between.
+    if (externalReferenceSeen && !externalReferenceLive())
+    {
+        noInterrupts();
+        externalReferenceSeen = externalReferenceLive();
+        interrupts();
+    }
+
     if (ppsupdated)
 		{
         // The four timestamps are read with the interrupt held off:
