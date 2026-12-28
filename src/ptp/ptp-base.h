@@ -523,6 +523,7 @@ private:
     void followBestMaster();
     void startChoosingAgain();
     void forgetParent();
+    void forgetDelay();
     MasterDataset ownDataset() const;
     void updatePortState();
 
@@ -572,11 +573,12 @@ private:
     // belong to the Sync path: the external reference keeps its own pair
     // and used to borrow those, which is why it could not be told apart
     // from a Sync in the first place.
-    // Answers what the servo decided. The local timestamp of this
-    // measurement has to move by offsetCorrectionNs, so that the next one
-    // is measured against where the clock now is, and each caller owns a
-    // different one: this used to write t2 itself, which is the Sync
-    // path's and nobody else's.
+    // Answers what the servo decided. A step has been applied by then, to
+    // the clock and to every timestamp read off it: see stepClock(). What is
+    // left to the rate has not, and when stepClock is false the caller has
+    // to add offsetCorrectionNs to its own local timestamp, so that the next
+    // one is measured against where the clock will be. The two callers own a
+    // different one each.
     t41ptp::ServoOutcome updateController(NanoTime refDiff, NanoTime localDiff);
     void updateDelay();
     void resetServo();
@@ -744,8 +746,6 @@ private:
     int8_t logMinDelayReqInterval = 0;
     unsigned long nextDelayRequestMillis = 0;
 
-    // When the last Sync arrived and the interval the master says it sends
-    // them at, which together say when to stop believing the lock.
     PortState portState = PortState::Initializing;
     bool bmcaEnabled = true;
 
@@ -778,6 +778,8 @@ private:
     bool masterIdentityPinned = false;
     uint8_t pinnedMasterIdentity[8] = {0};
 
+    // When the last Sync arrived and the interval the master says it sends
+    // them at, which together say when to stop believing the lock.
     int8_t logSyncIntervalFromMaster = 0;
     unsigned long lastSyncMillis = 0;
     bool syncReceiptValid = false;

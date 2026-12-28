@@ -33,6 +33,9 @@ echo "==> Host tests"
 # -Werror here and not in the Makefile's default: the Makefile is what a
 # person runs while working, and a warning should not stop them mid-change.
 # The gate is the other side of that.
+#
+# From nothing, or it runs the program that person built without it.
+make -s -C test clean > /dev/null 2>&1
 if ! EXTRA_CXXFLAGS="-Werror" make -s -C test; then
   make -s -C test clean > /dev/null 2>&1
   echo "FAIL: host tests" >&2

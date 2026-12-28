@@ -94,8 +94,8 @@ slave, locked to a master still being heard; as master, on air — either
 disciplined by the reference or, with no reference at all, free-running on its
 own crystal, which is what a master with nothing to follow is. The lock count
 means nothing in that last case, so the light does not wait for it. A `passive`
-node is lit while it is locked to its own reference: it is the backup, and it is
-ready to take over.
+node is lit while its own reference arrives and it is locked to it: it is the
+backup, and it is ready to take over.
 
 ## Without a reference
 

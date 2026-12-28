@@ -131,8 +131,8 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
             // the delay peer to peer, and parseDelayResponseMessage()
             // treats every answer it accepts as the one the mechanism in
             // use expects: the Delay_Resp set T4 from its own
-            // receiveTimestamp, T6 from its arrival, and delayResponseSeen
-            // -- so a Pdelay_Resp_Follow_Up completed a peer-delay
+            // receiveTimestamp, T6 from its arrival, and the exchange went
+            // on to wait for T5 -- so a Pdelay_Resp_Follow_Up completed a peer-delay
             // measurement out of an end-to-end answer the peer never
             // sent, and the link delay came out of two unrelated
             // timestamps.
@@ -157,8 +157,8 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     }
 }
 
-// Takes in an Announce and chooses between its clock and the one being
-// followed. The order of that comparison is isBetterMaster's, in ptp-bmca.h.
+// Takes in an Announce and records it, and the choice is made again among all
+// the masters recorded: ForeignMasterTable::best().
 void PTPBase::parseAnnounceMessage(const uint8_t *buf)
 {
     if (!fromPinnedMaster(buf))
@@ -192,9 +192,11 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
     const bool usable = announced >= MIN_LOG_INTERVAL && announced <= MAX_LOG_INTERVAL;
     const unsigned long interval = logIntervalToMillis(usable ? announced : logAnnounceInterval);
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
-    foreignMasters.record(candidate, sequenceID, static_cast<uint32_t>(millis()),
-                          static_cast<uint32_t>(interval),
-                          static_cast<uint32_t>(announceTimeoutMillis(interval)));
+    t41ptp::AnnounceTiming timing;
+    timing.intervalMs = static_cast<uint32_t>(interval);
+    timing.timeoutMs = static_cast<uint32_t>(announceTimeoutMillis(interval));
+    timing.ownIntervalMs = static_cast<uint32_t>(logIntervalToMillis(logAnnounceInterval));
+    foreignMasters.record(candidate, sequenceID, static_cast<uint32_t>(millis()), timing);
     followBestMaster();
 }
 

@@ -123,9 +123,19 @@ void PTPBase::adjustFrequency(double nsps)
 // answer has not arrived, and the answer to a peer whose departure time is
 // owed. An end-to-end request that has its T3 stays: T2 and T3 are both from
 // before.
+//
+// The two edges of the reference move with the interrupt held off, together
+// with the clock: an edge delivered in between would be from before the step or
+// from after it, and nothing in it says which. One that came while the edge
+// before it was being measured used to stay behind, and the next measurement
+// read the step as drift.
 void PTPBase::stepClock(NanoTime step)
 {
+    noInterrupts();
     qindesign::network::EthernetIEEE1588.offsetTimer(step);
+    ppsT2 = ppsT2 + step;
+    ppsT2last = ppsT2last + step;
+    interrupts();
     syncExchange.t2 += step;
     syncExchange.t2new += step;
     if (delayExchange.departureAwaited || (p2p && delayExchange.answerAwaited))
@@ -279,25 +289,22 @@ void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
     // until the next completed delay exchange was short by the whole path
     // delay, and getDelay() reported no path at all in the meantime.
     currentOffset = (localNow - refNow) + ppsOffset;
-    const NanoTime correction =
-        updateController(refNow - refLast, localNow - localLast).offsetCorrectionNs;
-    if (correction == 0)
+    const t41ptp::ServoOutcome outcome =
+        updateController(refNow - refLast, localNow - localLast);
+    // A step has moved both edges already, with the clock.
+    if (outcome.stepClock || outcome.offsetCorrectionNs == 0)
     {
         return;
     }
 
-    // The reference's own local timestamp moves with the clock too, and
-    // this is the half that was missing: the Sync path had its T2
-    // corrected and the pin's pair did not, so the edge after a step read
-    // the step itself as drift. Five microseconds stepped out is five
-    // thousand nanoseconds per second of rate error a second later --
-    // inside the frequency mode's window, so it went into the frequency
-    // term and stayed there.
+    // What the servo leaves to the rate goes into the edge just measured, as
+    // it does into the Sync's T2, so that the next one does not read it as
+    // drift.
     //
-    // Which of the two holds the timestamp this measurement was taken
-    // against depends on whether an edge has arrived since: the interrupt
-    // shifts ppsT2 into ppsT2last and writes a new ppsT2, and a timestamp
-    // taken after the step must not be corrected for it.
+    // Which of the two holds that edge depends on whether another has arrived
+    // since: the interrupt shifts ppsT2 into ppsT2last and writes a new ppsT2,
+    // which has the correction in it as far as it has got.
+    const NanoTime correction = outcome.offsetCorrectionNs;
     noInterrupts();
     if (ppsT2 == localNow)
     {
@@ -355,9 +362,8 @@ void PTPBase::ppsInterruptTriggered(NanoTime pps_ts, NanoTime local_ts){
 	externalReferenceSeen = true;
 
 	// The first edge only arms the path: the feedforward term needs a
-	// previous pair to measure the step against, which is what the Sync
-	// path's t1lastvalid/t2lastvalid used to provide here by accident of
-	// sharing them. The reference counts as present from this edge on
+	// previous pair to measure the step against, which is what
+	// SyncExchange::lastValid says of the Sync's. The reference counts as present from this edge on
 	// either way, so the Sync is held off from the first one.
 	ppsupdated = hadReference;
 }
