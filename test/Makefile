@@ -158,8 +158,8 @@ $(BIN)-driver.o: driver/lwip_t41_host.c driver/lwip_t41_host.h driver/core_pins.
 $(BIN)-lwip.o: driver/lwip_none.c
 	$(CC) $(DRIVER_FLAGS) $(EXTRA_CXXFLAGS) -c -o $@ $<
 
-# The same build CI runs: a change that only compiles against the host
-# stubs cannot pass unnoticed. An .ino gets its prototypes from the
+# A change that only compiles against the host stubs cannot pass this one. No
+# workflow runs it: scripts/gate.sh --board does. An .ino gets its prototypes from the
 # Arduino preprocessor; the .cpp handed to PlatformIO needs them written
 # out.
 board: ../ci/src/main.cpp

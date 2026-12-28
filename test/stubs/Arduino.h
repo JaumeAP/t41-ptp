@@ -52,19 +52,10 @@ extern uint32_t ENET_ATCOR;
 
 // The interrupt gate of the reference's timestamps. Nothing on the host runs
 // in an interrupt; the board's core defines both as macros. An interrupt that
-// was waiting runs when the gate opens, and a test can say here what it does.
-namespace ptptest
-{
-inline void (*onInterrupts)() = nullptr;
-}
+// was waiting runs when the gate opens, and a test can say what it does in
+// ptptest::state().onInterrupts.
 inline void noInterrupts() {}
-inline void interrupts()
-{
-    if (ptptest::onInterrupts != nullptr)
-    {
-        ptptest::onInterrupts();
-    }
-}
+void interrupts();
 
 class IPAddress
 {

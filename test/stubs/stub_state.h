@@ -67,6 +67,9 @@ struct StubState
     std::vector<uint32_t> randomBounds;
     std::vector<uint32_t> randomSeeds;
 
+    // What interrupts() runs, a null pointer for nothing.
+    void (*onInterrupts)() = nullptr;
+
     // Layer 2 transport.
     // Multicast MAC filters the library asked for: address and whether it
     // was being allowed or handed back.

@@ -41,6 +41,7 @@ void StubState::reset()
     randomValue = 0;
     randomBounds.clear();
     randomSeeds.clear();
+    onInterrupts = nullptr;
 
     macFilters.clear();
     frameRx.clear();
@@ -111,6 +112,14 @@ uint32_t random(uint32_t howbig)
 void randomSeed(uint32_t seed)
 {
     ptptest::state().randomSeeds.push_back(seed);
+}
+
+void interrupts()
+{
+    if (ptptest::state().onInterrupts != nullptr)
+    {
+        ptptest::state().onInterrupts();
+    }
 }
 
 void breakTime(time_t, tmElements_t &tm)

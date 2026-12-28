@@ -14,7 +14,6 @@
 
 #include "ptp/ptp-base.h"
 #include "ptp_messages.h"
-#include "stubs/Arduino.h"
 #include "stubs/stub_state.h"
 #include "test_harness.h"
 
@@ -3961,12 +3960,12 @@ static void testAnEdgeDuringTheStepMovesWithIt()
     ptp.ppsInterruptTriggered(base, base + error);
     ptp.update();
     ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + error);
-    ptptest::onInterrupts = [] {
-        ptptest::onInterrupts = nullptr;
+    ptptest::state().onInterrupts = [] {
+        ptptest::state().onInterrupts = nullptr;
         port->ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S + error);
     };
     ptp.update();
-    CHECK(ptptest::onInterrupts == nullptr);
+    CHECK(ptptest::state().onInterrupts == nullptr);
     CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
 
     ptp.update();
@@ -3999,13 +3998,13 @@ static void testAnEdgeDuringAFineCorrectionChangesNothing()
         ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + 100);
         if (during == 1)
         {
-            ptptest::onInterrupts = [] {
-                ptptest::onInterrupts = nullptr;
+            ptptest::state().onInterrupts = [] {
+                ptptest::state().onInterrupts = nullptr;
                 port->ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S);
             };
         }
         ptp.update();
-        CHECK(ptptest::onInterrupts == nullptr);
+        CHECK(ptptest::state().onInterrupts == nullptr);
         if (during == 0)
         {
             ptp.ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S);

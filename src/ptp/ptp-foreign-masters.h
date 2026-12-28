@@ -65,9 +65,10 @@ public:
     static constexpr uint32_t MAX_RECORD_AGE_MS = WINDOW_INTERVALS * (1000U << MAX_LOG_INTERVAL);
 
     // Takes the newest Announce of a port, better or worse than its last one.
-    // With no room left, that of a port not known yet is taken in place of a
-    // worse one or not at all. The sequence ID tells a second Announce from the
-    // first delivered twice.
+    // With no room left, that of a port not known yet is taken in place of one
+    // heard once and not again in WINDOW_INTERVALS of the own interval,
+    // whatever it announced; else in place of a worse one, or not at all. The
+    // sequence ID tells a second Announce from the first delivered twice.
     void record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
                 const AnnounceTiming &timing);
 

@@ -2,11 +2,9 @@
 # The gate for this package: host tests, and the board build when there is a
 # PlatformIO to do it with.
 #
-# Until 2026-09-05 this package had no gate at all inside the monorepo. Its
-# host checks passed and nothing ran them, and the workflow that used to
-# (.github/workflows/tests.yml) never fired here: GitHub Actions only reads
-# workflows from the root of a repository, and this is a package inside one.
-# A change here reached the board unverified.
+# .github/workflows/checks.yml runs it with AES67_ANALYSE=1, and without the
+# board. Where this is a package inside another repository nothing does: GitHub
+# Actions only reads the workflows at the root of a repository.
 #
 #   scripts/gate.sh              host tests
 #   scripts/gate.sh --board      host tests and the Teensy build
@@ -35,7 +33,10 @@ echo "==> Host tests"
 # The gate is the other side of that.
 #
 # From nothing, or it runs the program that person built without it.
-make -s -C test clean > /dev/null 2>&1
+if ! make -s -C test clean > /dev/null; then
+  echo "FAIL: clean" >&2
+  exit 1
+fi
 if ! EXTRA_CXXFLAGS="-Werror" make -s -C test; then
   make -s -C test clean > /dev/null 2>&1
   echo "FAIL: host tests" >&2
