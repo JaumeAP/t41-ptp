@@ -314,12 +314,16 @@ void PTPBase::serviceSyncPair()
         // then belong to an exchange the rest of the timestamps do not.
         //
         // And not while an external reference is arriving: the pin
-        // wins over the network. A port configured master and slave
-        // stands aside for a better master and starts parsing that
-        // master's Sync, which would otherwise steer a clock already
-        // held by the reference it is wired to -- two servos pulling
-        // the same oscillator. The network takes it back on its own
+        // wins over the network, or two servos would pull the same
+        // oscillator.
+        //
+        // It comes to this only when the port is a Slave, which a port
+        // of clockClass 1 to 127 never is (IEEE 1588-2008 §9.3.3): that
+        // one is Passive beside a better master and parses no Sync at
+        // all. With any other class the network takes the clock back
         // once EXTERNAL_REFERENCE_TIMEOUT_MS have passed with no edge.
+        // With a class of 1 to 127 it does not, until the firmware
+        // raises the class above 127.
         if (delayValid && syncExchange.lastValid && !syncExchange.followUpAwaited &&
             !externalReferenceLive())
         {
@@ -667,7 +671,12 @@ unsigned long PTPBase::syncReceiptTimeoutMillis() const
 void PTPBase::syncReceiptLost()
 {
     syncReceiptValid = false;
-    servo.lockCount = 0;
+    // While the reference on the pin holds the clock, the lock is on that, and
+    // what the network does says nothing about it.
+    if (!externalReferenceLive())
+    {
+        servo.lockCount = 0;
+    }
 
     // The timestamps with the flags: leaving them behind would have the first
     // exchange after the gap measured against timestamps taken before it.

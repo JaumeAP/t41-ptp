@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <memory>
 #include <vector>
 
 #include "ptp/ptp-base.h"
@@ -4548,8 +4549,187 @@ static void testAStepByTheReferenceIsNotDriftForTheSync()
     }
 }
 
+// Ports of this library on one segment, each announcing once a second and
+// always in the same order.
+class Segment
+{
+public:
+    explicit Segment(int count)
+    {
+        ptptest::state().reset();
+        for (int i = 0; i < count; i++)
+        {
+            // The first has the lowest identity, which makes it the best.
+            ptptest::state().mac[5] = (uint8_t)(i + 1);
+            nodes.push_back(std::make_unique<TestPTP>(true, true, false));
+            nodes.back()->setLogAnnounceInterval(0);
+            nodes.back()->begin();
+        }
+    }
+
+    void run(int seconds)
+    {
+        for (int i = 0; i < seconds; i++)
+        {
+            second += 1000;
+            ptptest::state().millisNow = second;
+            for (const std::unique_ptr<TestPTP> &node : nodes)
+            {
+                node->update();
+            }
+            for (const std::unique_ptr<TestPTP> &node : nodes)
+            {
+                ptptest::state().millisNow += 10;
+                node->sent.clear();
+                node->announceMessage();
+                for (const std::unique_ptr<TestPTP> &other : nodes)
+                {
+                    if (other != node && !node->sent.empty())
+                    {
+                        other->feed(node->sent[0].data, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    int masters() const
+    {
+        int count = 0;
+        for (const std::unique_ptr<TestPTP> &node : nodes)
+        {
+            count += node->getPortState() == PortState::Master ? 1 : 0;
+        }
+        return count;
+    }
+
+    std::vector<std::unique_ptr<TestPTP>> nodes;
+
+private:
+    unsigned long second = 0;
+};
+
+// More masters than there are records. Each used to lose its record just before
+// its second Announce, so nobody was ever chosen and all of them stayed on.
+static void testAnyNumberOfPortsAgreeOnOneMaster()
+{
+    for (const int count : {2, 9, 10, 20, 40})
+    {
+        Segment segment(count);
+        segment.run(3);
+        CHECK_EQ(segment.masters(), 0);
+        segment.run(1);
+        segment.run(10);
+        CHECK_EQ(segment.masters(), 1);
+        CHECK(segment.nodes[0]->getPortState() == PortState::Master);
+    }
+
+    // The same among those that are left when the grandmaster goes.
+    Segment segment(17);
+    segment.nodes.back()->setPriority1(10);
+    segment.run(30);
+    CHECK_EQ(segment.masters(), 1);
+    CHECK(segment.nodes.back()->getPortState() == PortState::Master);
+    segment.nodes.pop_back();
+    segment.run(30);
+    CHECK_EQ(segment.masters(), 1);
+    CHECK(segment.nodes[0]->getPortState() == PortState::Master);
+}
+
+// A ninth master, better than the eight there is a record of.
+static void testABetterMasterFindsRoom()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    for (uint16_t second = 1; second <= 10; second++)
+    {
+        ptptest::state().millisNow += 1000;
+        for (uint8_t i = 0; i < 9; i++)
+        {
+            const uint8_t identity[8] = {1, 2, 3, 0xFF, 0xFE, 4, 5, i};
+            ptptest::state().millisNow++;
+            // The last one comes when the others are all known.
+            if (i < 8 || second > 5)
+            {
+                ptp.feed(makeAnnounce(second, identity, i < 8 ? 200 : 100), 0);
+            }
+        }
+    }
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+}
+
+// Eight identities a second, never the same twice, better than anything and too
+// far away to be followed. Heard before the real master, they took its record
+// every time.
+static void testInventedMastersDoNotKeepTheRealOneOut()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    for (uint16_t second = 1; second <= 10; second++)
+    {
+        ptptest::state().millisNow += 1000;
+        for (uint8_t i = 0; i < 8; i++)
+        {
+            const uint8_t invented[8] = {1, 2, 3, 0xFF, 0xFE, 4, (uint8_t)second, i};
+            std::vector<uint8_t> forged = makeAnnounce(1, invented, 0, 6, 0, /*stepsRemoved=*/255);
+            forged[33] = 7;
+            ptp.feed(forged, 0);
+        }
+        if (second > 3)
+        {
+            ptp.feed(makeAnnounce(second, kMasterA, 100), 0);
+        }
+    }
+    CHECK(ptp.hasSelectedMaster());
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+}
+
+// A clock held by its own reference stays locked whoever comes and goes on the
+// segment. Each change took the count back to zero, and a sketch that sends
+// only while locked went silent for eight seconds.
+static void testTheLockOnTheReferenceIsNotTheNetworks()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, true, false);
+    beginOnAir(ptp);
+    ptp.setClockClass(13);
+    int locked = 0;
+    for (int second = 1; second <= 20; second++)
+    {
+        ptptest::state().millisNow = (unsigned long)second * 1000;
+        const NanoTime edge = second * NS_PER_S;
+        ptp.ppsInterruptTriggered(edge, edge);
+        ptp.update();
+        CHECK(ptp.getLockCount() >= locked);
+        locked = ptp.getLockCount();
+        if (second == 10)
+        {
+            CHECK(locked > 5);
+            // Worse than this port, and gone three seconds later.
+            ptp.announce(makeAnnounce(1, kMasterA, 200), 0);
+            CHECK(ptp.getPortState() == PortState::Master);
+            CHECK_EQ(ptp.getLockCount(), locked);
+        }
+        if (second == 15)
+        {
+            CHECK(!ptp.hasSelectedMaster());
+            ptp.announce(makeAnnounce(1, kMasterB, 10), 0);
+            CHECK(ptp.getPortState() == PortState::Passive);
+            CHECK_EQ(ptp.getLockCount(), locked);
+        }
+    }
+    CHECK(ptp.getPortState() == PortState::Master);
+    CHECK(locked > 15);
+}
+
 void runPtpBaseTests()
 {
+    testTheLockOnTheReferenceIsNotTheNetworks();
+    testAnyNumberOfPortsAgreeOnOneMaster();
+    testABetterMasterFindsRoom();
+    testInventedMastersDoNotKeepTheRealOneOut();
     testAStepByTheReferenceIsNotDriftForTheSync();
     testLosingTheMasterLeavesThePeerExchangeAlone();
     testTheTimescaleFollowsTheClockClass();
