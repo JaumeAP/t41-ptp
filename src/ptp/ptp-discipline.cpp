@@ -115,6 +115,26 @@ void PTPBase::adjustFrequency(double nsps)
     qindesign::network::EthernetIEEE1588.adjustFreq(nsps);
 }
 
+// Sets the clock by the amount given, and with it what was read off it and is
+// still to be used.
+//
+// A measurement with one reading from before the step and one from after it is
+// given up: the request whose T3 has not been collected, the Pdelay_Req whose
+// answer has not arrived, and the answer to a peer whose departure time is
+// owed. An end-to-end request that has its T3 stays: T2 and T3 are both from
+// before.
+void PTPBase::stepClock(NanoTime step)
+{
+    qindesign::network::EthernetIEEE1588.offsetTimer(step);
+    t2new += step;
+    t2read += step;
+    if (delayRequestPending || (p2p && requestOutstanding))
+    {
+        abandonDelayRequest();
+    }
+    peerResponsePending = false;
+}
+
 NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
 {
     // What to do comes from ptp-servo.h, which is arithmetic over plain
@@ -135,7 +155,7 @@ NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
 
     if (outcome.stepClock)
     {
-        qindesign::network::EthernetIEEE1588.offsetTimer(outcome.offsetCorrectionNs);
+        stepClock(outcome.offsetCorrectionNs);
     }
     if (outcome.adjustFrequency)
     {

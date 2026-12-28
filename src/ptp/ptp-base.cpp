@@ -217,9 +217,10 @@ void PTPBase::update()
 {
     // One pass, six phases, in the order they have to happen in. The order is
     // not obvious and every part of it was paid for: draining an answer after
-    // the next request has gone out, or correcting the clock before the delay
-    // it is corrected against has been refreshed, are both defects this file
-    // has had. Each phase carries the comment saying which.
+    // the next request has gone out, correcting the clock before the delay it
+    // is corrected against has been refreshed, or stepping it between a T2 and
+    // the T3 that goes with it, are all defects this file has had. Each phase
+    // carries the comment saying which.
     if (!initialised)
     {
         return;
@@ -233,8 +234,8 @@ void PTPBase::update()
     serviceTxTimestamps();
 
     serviceDelayExchange();
-    serviceDelayRequestPacing();
     serviceSyncPair();
+    serviceDelayRequestPacing();
     serviceAnnounceTimeout();
     serviceSyncReceipt();
     serviceExternalReference();
@@ -273,6 +274,10 @@ void PTPBase::serviceDelayExchange()
 }
 
 // Whether a delay request is due, and sending it when it is.
+//
+// After the Sync pair has corrected the clock, so that T3 is read off the same
+// clock as the T2 it is measured against. It went out before, and a frame that
+// left once the clock had been stepped put half the step into the delay.
 //
 // A phase of update(), which calls these in the order it lists them.
 void PTPBase::serviceDelayRequestPacing()

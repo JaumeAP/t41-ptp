@@ -1093,6 +1093,9 @@ static void testResponseToAnAbandonedRequestIsRefused()
     TestPTP ptp(false, true, false);
     ptp.begin();
     ptp.setDelayFilterLength(1);
+    // The longer path reads as an offset, and these timestamps are those of a
+    // clock nobody steps.
+    ptp.setCoarseModeThresholdNs(NS_PER_S);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -1821,6 +1824,8 @@ static void testDelayFollowsARealChangeOnceTheWindowTurnsOver()
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
     ptp.begin();
+    // These timestamps are those of a clock nobody steps.
+    ptp.setCoarseModeThresholdNs(NS_PER_S);
 
     const NanoTime base = 1000000000LL;
     runCycleWithDelay(ptp, 1, base, 10000);
@@ -2575,6 +2580,8 @@ static void testStaleDelaySamplesAreNotUsed()
     ptptest::state().reset();
     TestPTP ptp(false, true, false);
     ptp.begin();
+    // These timestamps are those of a clock nobody steps.
+    ptp.setCoarseModeThresholdNs(NS_PER_S);
 
     const NanoTime base = 1000000000LL;
     const NanoTime turnaround = 500000000LL;
@@ -4461,8 +4468,80 @@ static void testADelayAboveASecondIsNotAPath()
     CHECK_EQ(ptp.getDelay(), NS_PER_S);
 }
 
+// ------------------------------------- a step inside a delay measurement
+
+// The Sync pair that steps the clock is the one the next Delay_Req is measured
+// against. T3 is what the timer says once it has been stepped.
+static void testAStepDoesNotGoIntoThePathDelay()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.setDelayFilterLength(1);
+
+    const NanoTime base = 1000000000LL;
+    const NanoTime path = 10000;
+    const NanoTime turnaround = 500000000LL;
+    const NanoTime ahead = 50000;
+    runSlaveCycle(ptp, 1, base, base + path + ahead, base + turnaround + ahead,
+                  base + turnaround + path);
+    CHECK_EQ(ptp.getDelay(), path);
+
+    const NanoTime second = base + NS_PER_S;
+    const NanoTime step = -ahead - HW_OFFSET;
+    runSlaveCycle(ptp, 2, second, second + path + ahead, second + turnaround + ahead + step,
+                  second + turnaround + path);
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
+    if (ptptest::state().offsetTimerCalls.size() == 1)
+    {
+        CHECK_EQ(ptptest::state().offsetTimerCalls[0], step);
+    }
+    CHECK_EQ(ptp.getDelay(), path);
+}
+
+// Peer to peer the exchange runs beside the Sync, and the step can come between
+// T3 and T6, or between the arrival of a peer's request and our answer to it.
+static void testAStepEndsThePeerExchangesUnderWay()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, true);
+    ptp.begin();
+    ptp.setDelayFilterLength(1);
+    ptptest::state().randomValue = 500;
+
+    const NanoTime base = 1000000000LL;
+    const NanoTime path = 10000;
+    setTxTimestamp(base);
+    ptp.update();
+    uint16_t sequenceID = lastSentSequenceID(ptp);
+    ptp.feed(makeResponse(3, sequenceID, base + path), base + 2 * path + 1000);
+    ptp.feed(makePdelayRespFollowUp(sequenceID, base + path + 1000), 0);
+    feedSyncPair(ptp, kMasterA, 1, base, base + path - 50000);
+    CHECK_EQ(ptp.getDelay(), path);
+
+    const NanoTime second = base + NS_PER_S;
+    ptptest::state().millisNow = 1000;
+    setTxTimestamp(second);
+    ptp.update();
+    sequenceID = lastSentSequenceID(ptp);
+    const uint8_t peer[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
+    ptp.feed(makePeerDelayRequest(5, peer), second);
+    CHECK_EQ(countSentOfType(ptp, 3), 1);
+
+    feedSyncPair(ptp, kMasterA, 2, second, second + path - 50000);
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
+    ptp.feed(makeResponse(3, sequenceID, second + path), second + 2 * path + 1000 + 49500);
+    ptp.feed(makePdelayRespFollowUp(sequenceID, second + path + 1000), 0);
+    postTxTimestamp(second + 60000);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), path);
+    CHECK_EQ(countSentOfType(ptp, 10), 0);
+}
+
 void runPtpBaseTests()
 {
+    testAStepDoesNotGoIntoThePathDelay();
+    testAStepEndsThePeerExchangesUnderWay();
     testTheMessageLengthIsTheMessages();
     testATimestampWithTooManyNanosecondsIsDropped();
     testATimeNobodyCanMeasureWithIsNotTaken();
