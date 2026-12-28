@@ -51,6 +51,8 @@ public:
     static constexpr uint32_t MAX_RECORD_AGE_MS = WINDOW_INTERVALS * (1000U << MAX_LOG_INTERVAL);
 
     // Takes the newest Announce of a port, better or worse than its last one.
+    // With no room left, that of a port not known yet is taken in place of a
+    // worse one or not at all.
     void record(const MasterDataset &dataset, uint32_t now, uint32_t intervalMs);
 
     // The best qualified master alive, or a null pointer.
@@ -77,10 +79,12 @@ private:
     static bool isMaster(const Record &r, uint32_t now);
     static bool isCandidate(const Record &r, uint32_t now);
     static bool qualifies(const Record &previous, const Record &newest);
+    static bool isFree(const Record &r, uint32_t now);
     static bool goesBefore(const Record &a, const Record &b, uint32_t now);
+    static bool isWorse(const MasterDataset &a, const MasterDataset &b);
     const Record *findBest(uint32_t now) const;
     bool hasBetterPath(const Record &r, uint32_t now) const;
-    Record *makeRoom(uint32_t now);
+    Record *makeRoom(const MasterDataset &newcomer, uint32_t now);
 
     Record records[MAX_RECORDS];
 };

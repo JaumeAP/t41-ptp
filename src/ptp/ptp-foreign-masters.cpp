@@ -25,9 +25,12 @@ void ForeignMasterTable::record(const MasterDataset &dataset, uint32_t now, uint
     }
     if (slot == nullptr)
     {
-        slot = makeRoom(now);
+        slot = makeRoom(dataset, now);
     }
-    *slot = newest;
+    if (slot != nullptr)
+    {
+        *slot = newest;
+    }
 }
 
 const MasterDataset *ForeignMasterTable::best(uint32_t now) const
@@ -105,17 +108,25 @@ bool ForeignMasterTable::hasBetterPath(const Record &r, uint32_t now) const
     return false;
 }
 
-// A free record, or the one that is missed least: those that are no
-// master, or no longer, go first, the one unheard for longest before the
-// others, and the best never. A flood of invented identities pushes out
-// neither the master in use nor the one waiting behind it.
-ForeignMasterTable::Record *ForeignMasterTable::makeRoom(uint32_t now)
+// A free record for the newcomer, or that of the one that is missed least, or
+// a null pointer when it is the newcomer that is missed least.
+//
+// By what they announce and not by how long ago. It was the one unheard for
+// longest, and with one master more than there are records, all announcing in
+// turn, that is always the one about to be heard the second time: nobody was
+// ever a master, and every port of the segment stayed on the air.
+//
+// Those that are no master yet go before those that are, so a flood of invented
+// identities pushes out neither the master in use nor the one waiting behind
+// it.
+ForeignMasterTable::Record *ForeignMasterTable::makeRoom(const MasterDataset &newcomer,
+                                                         uint32_t now)
 {
     const Record *keep = findBest(now);
     Record *victim = nullptr;
     for (Record &r : records)
     {
-        if (!r.used)
+        if (isFree(r, now))
         {
             return &r;
         }
@@ -124,17 +135,34 @@ ForeignMasterTable::Record *ForeignMasterTable::makeRoom(uint32_t now)
             victim = &r;
         }
     }
-    return victim;
+    return isWorse(victim->dataset, newcomer) ? victim : nullptr;
+}
+
+// Not used, or too old for another Announce to be the second.
+bool ForeignMasterTable::isFree(const Record &r, uint32_t now)
+{
+    return !r.used || now - r.heardAt > r.intervalMs * WINDOW_INTERVALS;
 }
 
 bool ForeignMasterTable::goesBefore(const Record &a, const Record &b, uint32_t now)
 {
-    const bool aIsMaster = isMaster(a, now);
-    if (aIsMaster != isMaster(b, now))
+    const bool aIsCandidate = isCandidate(a, now);
+    if (aIsCandidate != isCandidate(b, now))
     {
-        return !aIsMaster;
+        return !aIsCandidate;
     }
-    return now - a.heardAt > now - b.heardAt;
+    return isWorse(a.dataset, b.dataset);
+}
+
+// Out of reach is worse than any master that can be followed.
+bool ForeignMasterTable::isWorse(const MasterDataset &a, const MasterDataset &b)
+{
+    const bool aInReach = a.stepsRemoved < MAX_STEPS_REMOVED;
+    if (aInReach != (b.stepsRemoved < MAX_STEPS_REMOVED))
+    {
+        return !aInReach;
+    }
+    return isBetterMaster(b, a);
 }
 
 }  // namespace t41ptp
