@@ -77,30 +77,17 @@ constexpr int PTP_SYNC_LEN = 44;            // Sync, Delay_Req, Follow_Up
 constexpr int PTP_DELAY_RESP_LEN = 54;      // Delay_Resp, Pdelay_Resp_Follow_Up
 constexpr int PTP_ANNOUNCE_LEN = 64;        // Announce
 
-// The largest seconds value that can be multiplied by a thousand
-// million, have a whole second of nanoseconds added to it, and still
-// fit in an int64_t.
-//
-// The seconds field on the wire is 48 bits, so up to
-// 281474976710655, and multiplied by NS_PER_S that is 2.8e23 against
-// the 9.2e18 an int64_t holds. Overflowing a signed integer is
-// undefined behaviour, not a wrong value, and the value is chosen by
-// whoever sends the packet.
-//
-// One lower than the largest multiple that fits, because the
-// nanoseconds are added afterwards: at 9223372036 the product leaves
-// 854775807 ns of headroom and the field carries up to 999999999, so
-// the clamp handed the addition an overflow instead of preventing one.
-constexpr NanoTime MAX_SAFE_SECONDS = 9223372035;
-
 // The first seconds value a message is not measured with, 2^33, which is the
 // year 2242.
 //
-// A NanoTime cannot hold the 48 bits of the field, and a time clamped to the
-// edge is not the time that was sent: a Delay_Resp carrying one was taken as a
-// path delay of 146 years, and the differences between such a time and a real
-// one no longer fit in 64 bits. Below this, a timestamp, its corrections and
-// every difference taken from them do.
+// A NanoTime cannot hold the 48 bits of the field: multiplied by NS_PER_S they
+// reach 2.8e23 against the 9.2e18 of an int64_t, and overflowing a signed
+// integer is undefined behaviour, with the value chosen by whoever sends the
+// packet. Held at the edge instead, it is not the time that was sent: a
+// Delay_Resp carrying one was taken as a path delay of 146 years.
+//
+// 2^33 s is 8.6e18 ns and a correctionField is 1.4e14 at most, so below this a
+// timestamp, its corrections and every difference taken from them fit.
 constexpr NanoTime MAX_USABLE_SECONDS = NanoTime{1} << 33;
 
 // The longest path delay that is believed, one second.
@@ -109,27 +96,6 @@ constexpr NanoTime MAX_USABLE_SECONDS = NanoTime{1} << 33;
 // The filter keeps the smallest sample, which hides that as long as there is a
 // good one; the first exchange has none before it.
 constexpr NanoTime MAX_PATH_DELAY_NS = NS_PER_S;
-
-// Addition that stops at the edges of the type instead of wrapping.
-//
-// Every timestamp read off the wire is added to a correctionField read
-// off the same wire, and both are chosen by whoever sends the packet. A
-// timestamp clamped to the top of the range by MAX_SAFE_SECONDS, plus a
-// correctionField of a day and a half -- which is what the 48 bits left
-// of that field after the scaling can say -- overflowed the addition
-// that the clamp had just made safe.
-inline NanoTime addSaturating(NanoTime a, NanoTime b)
-{
-    if (b > 0 && a > std::numeric_limits<NanoTime>::max() - b)
-    {
-        return std::numeric_limits<NanoTime>::max();
-    }
-    if (b < 0 && a < std::numeric_limits<NanoTime>::min() - b)
-    {
-        return std::numeric_limits<NanoTime>::min();
-    }
-    return a + b;
-}
 
 // The portNumber this implementation announces in every sourcePortIdentity
 // it writes, and the one it expects to see echoed back in the
@@ -562,7 +528,8 @@ private:
     // and so whether the Sync is allowed anywhere near it.
     bool externalReferenceLive() const;
 
-    bool fromOurselves(const uint8_t *buf) const;
+    // Whether the clock that sent the message is the pinned one, or none is.
+    bool fromPinnedMaster(const uint8_t *buf) const;
     void parseAnnounceMessage(const uint8_t *buf);
     void followBestMaster();
     void forgetParent();
@@ -813,7 +780,7 @@ private:
     // required -- releasing a master that has gone quiet must not reopen
     // the port to everyone, which is what dropping the selection alone
     // did.
-    bool announceHeard = false;
+    bool masterEverSelected = false;
 
     // An identity the caller has pinned, if any.
     bool masterIdentityPinned = false;

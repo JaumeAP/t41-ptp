@@ -69,7 +69,15 @@ inline void beginOnAir(PTPBase &ptp)
 
 // Free helpers with external linkage in ptp-base.cpp.
 NanoTime timespecToNanoTime(const timespec &tm);
-NanoTime bufferToNanoTime(const uint8_t *buf);
+bool readTimestamp(const uint8_t *buf, NanoTime &t);
 NanoTime bufferToCorrection(const uint8_t *buf);
 void timespecToBuffer(const timespec &tm, uint8_t *buf);
 void nanoTimeToTimespec(NanoTime t, timespec &tm);
+
+// The timestamp of a message, or a time none of them carries when it has none
+// that can be read.
+inline NanoTime timestampOf(const uint8_t *buf)
+{
+    NanoTime t = 0;
+    return readTimestamp(buf, t) ? t : -1;
+}

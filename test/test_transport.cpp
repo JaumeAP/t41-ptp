@@ -82,7 +82,7 @@ static void testL2MasterAnswersDelayRequest()
     CHECK_EQ(f.payload.size(), 54);       // Delay_Resp, no padding needed
     CHECK_EQ(f.payload[0], 9);            // Delay_Resp
     CHECK_EQ((f.payload[30] << 8) | f.payload[31], 7);
-    CHECK_EQ(bufferToNanoTime(f.payload.data()), recv + HW_OFFSET);
+    CHECK_EQ(timestampOf(f.payload.data()), recv + HW_OFFSET);
     CHECK_EQ(ptp.getTxFailureCount(), 0);
 }
 
@@ -127,7 +127,7 @@ static void testL2AcceptsVlanTaggedFrames()
     const ptptest::SentFrame &f = ptptest::state().frameTx[0];
     CHECK_EQ(f.payload[0], 9);  // Delay_Resp
     CHECK_EQ((f.payload[30] << 8) | f.payload[31], 7);
-    CHECK_EQ(bufferToNanoTime(f.payload.data()), recv + HW_OFFSET);
+    CHECK_EQ(timestampOf(f.payload.data()), recv + HW_OFFSET);
 }
 
 static void testL2EndReleasesTheMulticastAddresses()

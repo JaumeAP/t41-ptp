@@ -39,40 +39,28 @@ NanoTime timespecToNanoTime(const timespec &tm)
     return (s * NS_PER_S) + ns;
 }
 
-NanoTime bufferToNanoTime(const uint8_t *buf)
+bool readTimestamp(const uint8_t *buf, NanoTime &t)
 {
-    NanoTime s = ((NanoTime)buf[34]) << 40;
-    s += ((NanoTime)buf[35]) << 32;
-    s += ((NanoTime)buf[36]) << 24;
-    s += ((NanoTime)buf[37]) << 16;
-    s += ((NanoTime)buf[38]) << 8;
-    s += ((NanoTime)buf[39]);
-    NanoTime ns = ((NanoTime)buf[40]) << 24;
-    ns += ((NanoTime)buf[41]) << 16;
-    ns += ((NanoTime)buf[42]) << 8;
-    ns += ((NanoTime)buf[43]);
-
-    // Clamped before the multiplication. No real timestamp comes near
-    // the limit -- it is 292 years from the epoch -- so this only
-    // touches corrupt or hostile packets, and the jump a clamped value
-    // produces is rejected downstream by the drift guard.
-    if (s > MAX_SAFE_SECONDS)
+    NanoTime s = 0;
+    for (int i = 34; i < 40; i++)
     {
-        s = MAX_SAFE_SECONDS;
+        s = (s << 8) | buf[i];
+    }
+    NanoTime ns = 0;
+    for (int i = 40; i < 44; i++)
+    {
+        ns = (ns << 8) | buf[i];
     }
 
-    // 1588 defines the nanoseconds field as below a thousand million;
-    // the wire carries 32 bits and nothing stops a sender writing more.
-    // Left alone it walked straight past the clamp above: the seconds
-    // held at MAX_SAFE_SECONDS plus a nanoseconds field of 0xffffffff is
-    // four thousand million past what an int64_t holds, which is the
-    // overflow the clamp exists to prevent.
-    if (ns >= NS_PER_S)
+    // Both checked before the multiplication, which overflows for most of what
+    // 48 bits can say. The nanoseconds are always below 10^9 (IEEE 1588-2008
+    // §5.3.3); a field that is not says nothing.
+    if (s >= MAX_USABLE_SECONDS || ns >= NS_PER_S)
     {
-        ns = NS_PER_S - 1;
+        return false;
     }
-
-    return (s * NS_PER_S) + ns;
+    t = (s * NS_PER_S) + ns;
+    return true;
 }
 
 NanoTime bufferToCorrection(const uint8_t *buf)
@@ -379,11 +367,8 @@ void PTPBase::followBestMaster()
     {
         // The first choice may be the clock whose Sync was being followed
         // already, and then nothing has changed.
-        bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid;
-        for (int i = 0; i < 10 && alreadyFollowed; i++)
-        {
-            alreadyFollowed = best->portIdentity[i] == syncExchange.source[i];
-        }
+        const bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid &&
+                                     samePort(best->portIdentity, syncExchange.source);
         if (!alreadyFollowed)
         {
             forgetParent();
@@ -403,7 +388,7 @@ void PTPBase::followBestMaster()
         selectedMaster = *best;
         // Stays set when the master is lost, so that nothing is followed
         // until another one is chosen.
-        announceHeard = true;
+        masterEverSelected = true;
         listening = false;
     }
     updatePortState();
@@ -528,7 +513,7 @@ void PTPBase::reset()
     nextDelayRequestMillis = millis();
     foreignMasters.clear();
     masterSelected = false;
-    announceHeard = false;
+    masterEverSelected = false;
     selectedMaster = MasterDataset();
     // Whoever was on the segment has been forgotten, so this port listens
     // before it takes it.
@@ -593,7 +578,7 @@ void PTPBase::updatePortState()
     // §7.6.2.4): it announced itself all the same.
     const bool mayBeMaster = master && clockClass != PTP_CLOCK_CLASS_SLAVE_ONLY;
 
-    if (mayBeMaster && listening && !masterSelected)
+    if (mayBeMaster && listening)
     {
         portState = PortState::Listening;
         return;
@@ -633,7 +618,7 @@ void PTPBase::updatePortState()
     {
         // A master that sends no Announce is still a master, so a port
         // that has never chosen one goes on following what arrives.
-        if (masterSelected || !announceHeard)
+        if (masterSelected || !masterEverSelected)
         {
             portState = PortState::Slave;
         }

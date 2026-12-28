@@ -18,37 +18,6 @@
 #include "ptp-base.h"
 #include "ptp-internal.h"
 
-// Whether the message came from this port: the whole sourcePortIdentity,
-// clock and port number both.
-static bool sentBy(const uint8_t *buf, const uint8_t *portIdentity)
-{
-    for (int i = 0; i < 10; i++)
-    {
-        if (buf[20 + i] != portIdentity[i])
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-// The nanoseconds member of a Timestamp is always below 10^9 (IEEE 1588-2008
-// §5.3.3). One that is not says nothing, and it used to be measured as the last
-// nanosecond of its second.
-static bool nanosecondsAreValid(const uint8_t *buf)
-{
-    const uint32_t ns = (uint32_t{buf[40]} << 24) | (uint32_t{buf[41]} << 16) |
-                        (uint32_t{buf[42]} << 8) | uint32_t{buf[43]};
-    return ns < static_cast<uint32_t>(NS_PER_S);
-}
-
-// Whether the timestamp is one a NanoTime can be measured with. See
-// MAX_USABLE_SECONDS.
-static bool canBeMeasured(const uint8_t *buf)
-{
-    return bufferToNanoTime(buf) < MAX_USABLE_SECONDS * NS_PER_S;
-}
-
 void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv_ts)
 {
     // Nothing is read before the common header is known to be there.
@@ -86,12 +55,7 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     // that is master and slave at once must not choose itself (IEEE 1588-2008
     // §9.3.2.5), and only the Announce used to be looked at: a peer-delay port
     // answered its own Pdelay_Req and measured the link to itself.
-    if (fromOurselves(buf))
-    {
-        return;
-    }
-    // Every message handled below carries a Timestamp in the same place.
-    if (size >= PTP_SYNC_LEN && !nanosecondsAreValid(buf))
+    if (sameClock(sourcePort(buf), clockID))
     {
         return;
     }
@@ -197,16 +161,9 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
 // followed. The order of that comparison is isBetterMaster's, in ptp-bmca.h.
 void PTPBase::parseAnnounceMessage(const uint8_t *buf)
 {
-    // A pinned identity is the only one worth listening to.
-    if (masterIdentityPinned)
+    if (!fromPinnedMaster(buf))
     {
-        for (int i = 0; i < 8; i++)
-        {
-            if (buf[20 + i] != pinnedMasterIdentity[i])
-            {
-                return;
-            }
-        }
+        return;
     }
 
     // Recorded whatever it says, and not chosen when it is 255 steps away or
@@ -239,17 +196,9 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
     followBestMaster();
 }
 
-// Whether this clock sent the message itself.
-bool PTPBase::fromOurselves(const uint8_t *buf) const
+bool PTPBase::fromPinnedMaster(const uint8_t *buf) const
 {
-    for (int i = 0; i < 8; i++)
-    {
-        if (buf[20 + i] != clockID[i])
-        {
-            return false;
-        }
-    }
-    return true;
+    return !masterIdentityPinned || sameClock(sourcePort(buf), pinnedMasterIdentity);
 }
 
 // Whether a message came from the port this clock is following. Anything
@@ -259,23 +208,13 @@ bool PTPBase::fromSelectedMaster(const uint8_t *buf) const
 {
     if (!masterSelected)
     {
-        // A pinned identity is the only one followed, with an Announce or
-        // without: until the first one arrived, any Sync was.
-        if (masterIdentityPinned)
-        {
-            for (int i = 0; i < 8; i++)
-            {
-                if (buf[20 + i] != pinnedMasterIdentity[i])
-                {
-                    return false;
-                }
-            }
-        }
         // Once a master has been chosen on this port, one is chosen or
-        // nothing is followed. Before that, anything goes.
-        return !announceHeard;
+        // nothing is followed. Before that, anything goes, except that a
+        // pinned identity is the only one followed, with an Announce or
+        // without: until the first one arrived, any Sync was.
+        return !masterEverSelected && fromPinnedMaster(buf);
     }
-    return sentBy(buf, selectedMaster.portIdentity);
+    return samePort(sourcePort(buf), selectedMaster.portIdentity);
 }
 
 void PTPBase::setT2(NanoTime ts){
@@ -295,7 +234,8 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
 
     // Two-step, the originTimestamp of the Sync is at best an estimate and
     // nothing is measured with it.
-    if (twoStepFlag == 0 && !canBeMeasured(buf))
+    NanoTime origin = 0;
+    if (twoStepFlag == 0 && !readTimestamp(buf, origin))
     {
         return;
     }
@@ -331,7 +271,7 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
         // is no Follow_Up to wait for. A one-step master used to be
         // ignored outright -- no Sync of its was ever accepted.
         syncExchange.followUpAwaited = false;
-        setT1(addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf)));
+        setT1(origin + bufferToCorrection(buf));
     }
 }
 
@@ -363,15 +303,15 @@ void PTPBase::parseFollowUpMessage(const uint8_t *buf)
     // Delay_Req for a Sync that has already been answered, and keeps a
     // Follow_Up to a one-step Sync out. The port is compared as well as the
     // sequence ID: see SyncExchange.
+    NanoTime origin = 0;
     if(syncExchange.followUpAwaited && sequenceID == syncExchange.sequenceID &&
-       sentBy(buf, syncExchange.source) && canBeMeasured(buf))
+       samePort(sourcePort(buf), syncExchange.source) && readTimestamp(buf, origin))
     {
         syncExchange.followUpAwaited = false;
         // The corrections of both halves: a transparent clock on the path may
         // write in either (IEEE 1588-2008 §11.2). Only the Follow_Up's used to
         // be taken.
-        setT1(addSaturating(addSaturating(bufferToNanoTime(buf), syncExchange.correction),
-                            bufferToCorrection(buf)));
+        setT1(origin + syncExchange.correction + bufferToCorrection(buf));
         if (logging > 1)
         {
             Serial.printf("T1 corrected by %" PRId64 "\n", bufferToCorrection(buf));
@@ -393,14 +333,7 @@ void PTPBase::setT4(NanoTime ts){
 // the identity alone does not say which port of ours was asked.
 bool PTPBase::requestingPortIdentityMatches(const uint8_t *buf) const
 {
-    for (int i = 0; i < 8; i++)
-    {
-        if (buf[44 + i] != clockID[i])
-        {
-            return false;
-        }
-    }
-    return buf[52] == ((PORT_NUMBER >> 8) & 0xff) && buf[53] == (PORT_NUMBER & 0xff);
+    return sameClock(requestingPort(buf), clockID) && buf[52] == ((PORT_NUMBER >> 8) & 0xff) && buf[53] == (PORT_NUMBER & 0xff);
 }
 
 void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv_ts)
@@ -411,8 +344,9 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
     // chosen the answer of any of them was taken.
     const bool answersOurRequest = delayExchange.answerAwaited &&
                                    sequenceID == delayExchange.sequenceID &&
-                                   (p2p || sentBy(buf, delayExchange.master));
-    if (answersOurRequest && requestingPortIdentityMatches(buf) && canBeMeasured(buf))
+                                   (p2p || samePort(sourcePort(buf), delayExchange.master));
+    NanoTime receipt = 0;
+    if (answersOurRequest && requestingPortIdentityMatches(buf) && readTimestamp(buf, receipt))
     {
         // One answer per request: a duplicate no longer overwrites T4.
         delayExchange.answerAwaited = false;
@@ -425,7 +359,7 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
         delayExchange.followUpAwaited = p2p && twoStep;
         if (p2p && !twoStep)
         {
-            delayExchange.t5 = bufferToNanoTime(buf);
+            delayExchange.t5 = receipt;
             delayExchange.t5updated = true;
         }
         for (int i = 0; i < 10; i++)
@@ -438,7 +372,7 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
         {
             logMinDelayReqInterval = announced;
         }
-        setT4(addSaturating(bufferToNanoTime(buf), -bufferToCorrection(buf)));
+        setT4(receipt - bufferToCorrection(buf));
         delayExchange.t6 = timespecToNanoTime(recv_ts);
         delayExchange.t6updated = true;
         if (logging > 1)
@@ -465,15 +399,16 @@ void PTPBase::parseDelayResponseFollowUpMessage(const uint8_t *buf)
         delayExchange.followUpAwaited && sequenceID == delayExchange.sequenceID;
     // From the peer that sent the Pdelay_Resp, and not merely from
     // somebody who saw it go by. See DelayExchange::responder.
-    if (followsOurResponse && sentBy(buf, delayExchange.responder) &&
-        requestingPortIdentityMatches(buf) && canBeMeasured(buf))
+    NanoTime departure = 0;
+    if (followsOurResponse && samePort(sourcePort(buf), delayExchange.responder) &&
+        requestingPortIdentityMatches(buf) && readTimestamp(buf, departure))
     {
         delayExchange.followUpAwaited = false;
         // Added, not subtracted, and for the same reason T1 adds the
         // Sync's: this timestamp is on the far side of the subtraction in
         // updateDelay(), so adding here takes the correction OUT of the
         // measured delay, which is what 1588 asks for.
-        delayExchange.t5 = addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf));
+        delayExchange.t5 = departure + bufferToCorrection(buf);
         delayExchange.t5updated = true;
         if (logging)
         {

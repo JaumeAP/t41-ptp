@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <limits>
 #include <vector>
 
 #include "ptp/ptp-base.h"
@@ -121,20 +120,27 @@ static void testBufferConversions()
     putTimestamp(buf, 1234567890123456789LL % (NS_PER_S * 1000000LL));
     const NanoTime value = 123456789012345LL;
     putTimestamp(buf, value);
-    CHECK_EQ(bufferToNanoTime(buf.data()), value);
+    CHECK_EQ(timestampOf(buf.data()), value);
 
-    // Seconds beyond MAX_SAFE_SECONDS are clamped instead of overflowing
-    // the multiplication by NS_PER_S.
-    std::vector<uint8_t> huge(54, 0);
-    for (size_t i = 34; i < 40; i++)
+    // The last time that is read, one nanosecond short of 2^33 seconds, and
+    // the first ones that are not.
+    std::vector<uint8_t> edge(54, 0);
+    putTimestamp(edge, MAX_USABLE_SECONDS * NS_PER_S - 1);
+    NanoTime t = 0;
+    CHECK(readTimestamp(edge.data(), t));
+    CHECK_EQ(t, MAX_USABLE_SECONDS * NS_PER_S - 1);
+    putTimestamp(edge, MAX_USABLE_SECONDS * NS_PER_S);
+    CHECK(!readTimestamp(edge.data(), t));
+    putTimestamp(edge, 0);
+    edge[40] = 0x3B;  // 10^9 nanoseconds
+    edge[41] = 0x9A;
+    edge[42] = 0xCA;
+    CHECK(!readTimestamp(edge.data(), t));
+    for (size_t i = 34; i < 44; i++)
     {
-        huge[i] = 0xff;  // 2^48-1 seconds
+        edge[i] = 0xff;  // the most the field can say
     }
-    huge[40] = 0;
-    huge[41] = 0;
-    huge[42] = 0;
-    huge[43] = 0;
-    CHECK_EQ(bufferToNanoTime(huge.data()), MAX_SAFE_SECONDS * NS_PER_S);
+    CHECK(!readTimestamp(edge.data(), t));
 
     // correctionField is scaled by 2^16.
     std::vector<uint8_t> corr(54, 0);
@@ -157,7 +163,7 @@ static void testBufferConversions()
     CHECK_EQ(ts.tv_nsec, value % NS_PER_S);
     std::vector<uint8_t> roundtrip(54, 0);
     timespecToBuffer(ts, roundtrip.data());
-    CHECK_EQ(bufferToNanoTime(roundtrip.data()), value);
+    CHECK_EQ(timestampOf(roundtrip.data()), value);
     CHECK_EQ(timespecToNanoTime(ts), value);
 }
 
@@ -171,14 +177,14 @@ static void testSecondsAreClampedNotWrapped()
     CHECK_EQ(clampSeconds<int32_t>(2147483647), 2147483647);
 
     // A second past the edge stays at the edge. Wrapping would put the
-    // clock in 1901, and MAX_SAFE_SECONDS lets a packet name 292 years.
+    // clock in 1901, and a message can name any time up to the year 2242.
     CHECK_EQ(clampSeconds<int32_t>(2147483648LL), 2147483647);
-    CHECK_EQ(clampSeconds<int32_t>(MAX_SAFE_SECONDS), 2147483647);
+    CHECK_EQ(clampSeconds<int32_t>(MAX_USABLE_SECONDS), 2147483647);
     CHECK_EQ(clampSeconds<int32_t>(-2147483649LL), -2147483648LL);
 
     // On this machine the type is wider, so nothing is clamped.
-    CHECK_EQ(clampToTvSec(MAX_SAFE_SECONDS),
-             static_cast<TvSec>(clampSeconds<TvSec>(MAX_SAFE_SECONDS)));
+    CHECK_EQ(clampToTvSec(MAX_USABLE_SECONDS),
+             static_cast<TvSec>(clampSeconds<TvSec>(MAX_USABLE_SECONDS)));
 }
 
 static void testShortMessagesAreIgnored()
@@ -660,7 +666,7 @@ static void testMasterAnswersDelayRequest()
     CHECK_EQ(ptp.sent[0].general, true);
 
     // receiveTimestamp is the arrival time plus the hardware offset.
-    CHECK_EQ(bufferToNanoTime(resp.data()), recv + HW_OFFSET);
+    CHECK_EQ(timestampOf(resp.data()), recv + HW_OFFSET);
 
     // requestingPortIdentity echoes the requester's source port identity.
     for (size_t i = 0; i < 10; i++)
@@ -715,7 +721,7 @@ static void testMasterSyncAndFollowUp()
     // transmit timestamp corrected by the hardware offset.
     CHECK_EQ((sync[30] << 8) | sync[31], 0);
     CHECK_EQ((followUp[30] << 8) | followUp[31], 0);
-    CHECK_EQ(bufferToNanoTime(followUp.data()), txTime + HW_OFFSET);
+    CHECK_EQ(timestampOf(followUp.data()), txTime + HW_OFFSET);
 
     // The next exchange uses the next sequence ID.
     setTxTimestamp(txTime + NS_PER_S);
@@ -1338,14 +1344,14 @@ static void testPeerDelayRequestIsAnswered()
     CHECK_EQ(resp[32], 5);     // controlField
     CHECK_EQ((resp[30] << 8) | resp[31], 9);
     CHECK_EQ(ptp.sent[0].general, false);
-    CHECK_EQ(bufferToNanoTime(resp.data()), recv + HW_OFFSET);
+    CHECK_EQ(timestampOf(resp.data()), recv + HW_OFFSET);
 
     const std::vector<uint8_t> &followUp = ptp.sent[1].data;
     CHECK_EQ(followUp.size(), 54);
     CHECK_EQ(followUp[0], 10);  // Pdelay_Resp_Follow_Up
     CHECK_EQ((followUp[30] << 8) | followUp[31], 9);
     CHECK_EQ(ptp.sent[1].general, true);
-    CHECK_EQ(bufferToNanoTime(followUp.data()), tx + HW_OFFSET);
+    CHECK_EQ(timestampOf(followUp.data()), tx + HW_OFFSET);
 
     // Both name the port that asked.
     for (size_t i = 0; i < 10; i++)
@@ -1893,7 +1899,7 @@ static void testTimestampOffsetIsAParameter()
     CHECK_EQ(master.sent.size(), 2);
     if (master.sent.size() == 2)
     {
-        CHECK_EQ(bufferToNanoTime(master.sent[1].data.data()), tx - 500);
+        CHECK_EQ(timestampOf(master.sent[1].data.data()), tx - 500);
     }
 
     // And on the measuring side it is the term the offset carries.
@@ -2938,7 +2944,7 @@ static void testAStaleTransmitTimestampIsNotPublished()
     {
         // The Follow_Up carries this Sync's departure, not the one left
         // over from before it.
-        CHECK_EQ(bufferToNanoTime(ptp.sent[1].data.data()), 3000000000LL + HW_OFFSET);
+        CHECK_EQ(timestampOf(ptp.sent[1].data.data()), 3000000000LL + HW_OFFSET);
     }
 }
 
@@ -3077,31 +3083,6 @@ static void testTheSyncTakesTheClockBackWhenTheReferenceStops()
 }
 
 
-// A nanoseconds field of its own full 32 bits, which 1588 does not allow
-// and nothing on the wire stops. The seconds clamp alone was not enough:
-// MAX_SAFE_SECONDS times a thousand million left 854775807 ns of room
-// under the top of an int64_t and the field can say four thousand
-// million, so the addition the clamp was there to protect overflowed.
-static void testAnOversizedNanosecondsFieldIsClamped()
-{
-    ptptest::state().reset();
-
-    std::vector<uint8_t> buf(54, 0);
-    for (size_t i = 34; i < 40; i++)
-    {
-        buf[i] = 0xff;  // 2^48-1 seconds, clamped to MAX_SAFE_SECONDS
-    }
-    for (size_t i = 40; i < 44; i++)
-    {
-        buf[i] = 0xff;  // 0xffffffff nanoseconds
-    }
-
-    const NanoTime value = bufferToNanoTime(buf.data());
-    CHECK_EQ(value, MAX_SAFE_SECONDS * NS_PER_S + NS_PER_S - 1);
-    CHECK(value > 0);
-    CHECK(value <= std::numeric_limits<NanoTime>::max());
-}
-
 // The top octet of the correctionField carries its sign. Shifted into a
 // signed 64-bit value it overflowed for everything from 0x80 up, which is
 // every negative correction a real path produces, not only a hostile one.
@@ -3123,43 +3104,6 @@ static void testTheCorrectionFieldsTopOctetIsRead()
         mostPositive[i] = 0xff;
     }
     CHECK_EQ(bufferToCorrection(mostPositive.data()), (NanoTime{1} << 47) - 1);
-}
-
-// The two clamped values still have to be added to each other. A
-// timestamp held at the top of the range plus a correctionField of a day
-// and a half wrapped into a negative time before this.
-static void testATimestampPlusItsCorrectionStopsAtTheEdge()
-{
-    ptptest::state().reset();
-
-    std::vector<uint8_t> buf(54, 0);
-    for (size_t i = 34; i < 40; i++)
-    {
-        buf[i] = 0xff;
-    }
-    for (size_t i = 40; i < 44; i++)
-    {
-        buf[i] = 0xff;
-    }
-    buf[8] = 0x7f;
-    for (size_t i = 9; i < 16; i++)
-    {
-        buf[i] = 0xff;
-    }
-
-    const NanoTime sum = addSaturating(bufferToNanoTime(buf.data()), bufferToCorrection(buf.data()));
-    CHECK_EQ(sum, std::numeric_limits<NanoTime>::max());
-    CHECK(sum > 0);
-
-    // And the same going the other way, which is what the delay path does
-    // with the answer's correction.
-    std::vector<uint8_t> low(54, 0);
-    low[8] = 0x80;  // -2^47 ns
-    CHECK_EQ(addSaturating(std::numeric_limits<NanoTime>::min(),
-                           -bufferToCorrection(low.data())),
-             std::numeric_limits<NanoTime>::min() + (NanoTime{1} << 47));
-    CHECK_EQ(addSaturating(std::numeric_limits<NanoTime>::min(), -1),
-             std::numeric_limits<NanoTime>::min());
 }
 
 // The Delay_Req path armed the hardware without clearing it first, which
@@ -4723,9 +4667,7 @@ void runPtpBaseTests()
     testABadFirstExchangeIsNotAPath();
     testAPortThatIsBothStillSlavesWithTheComparisonOff();
     testANegativeTimestampKeepsItsValue();
-    testAnOversizedNanosecondsFieldIsClamped();
     testTheCorrectionFieldsTopOctetIsRead();
-    testATimestampPlusItsCorrectionStopsAtTheEdge();
     testAStaleTransmitTimestampIsNotUsedAsT3();
     testTheHardwareClockIsZeroedOnceOnly();
     testARefusedAnnounceDoesNotEndTheSynchronisation();
