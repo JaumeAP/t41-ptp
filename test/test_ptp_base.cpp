@@ -2910,6 +2910,7 @@ static void testAHeldBackRequestDoesNotSpendItsTurn()
     ptp.setPriority1(200);
     ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
+    ptptest::state().randomBounds.clear();
 
     // A peer's request leaves a Pdelay_Resp owed the transmit timestamp,
     // and nothing else may take it.
@@ -4854,8 +4855,77 @@ static void testTheLockOnTheReferenceIsNotTheNetworks()
     CHECK(locked > 15);
 }
 
+// Every port that hears the same master stop would take its place at the same
+// moment. Each waits up to one more announce interval, drawn at random.
+static void testTheAnnounceTimeoutHasARandomPart()
+{
+    // The first listening, of three intervals of two seconds.
+    ptptest::state().reset();
+    ptptest::state().randomValue = 500;
+    TestPTP ptp(true, false, false);
+    ptp.begin();
+    ptptest::state().millisNow = 6500;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Listening);
+    ptptest::state().millisNow = 6501;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Master);
+
+    // With the interval set after begin().
+    ptptest::state().reset();
+    ptptest::state().randomValue = 500;
+    TestPTP faster(true, false, false);
+    faster.begin();
+    faster.setLogAnnounceInterval(0);
+    ptptest::state().millisNow = 3500;
+    faster.update();
+    CHECK(faster.getPortState() == PortState::Listening);
+    ptptest::state().millisNow = 3501;
+    faster.update();
+    CHECK(faster.getPortState() == PortState::Master);
+
+    // A master that goes quiet, from one interval to the whole of the fourth.
+    for (const uint32_t drawn : {0U, 500U, 1000U})
+    {
+        ptptest::state().reset();
+        TestPTP slave(false, true, false);
+        beginOnAir(slave);
+        ptptest::state().randomValue = drawn;
+        slave.announce(makeAnnounce(1, kMasterA, 100), 0);
+        CHECK(!ptptest::state().randomBounds.empty() &&
+              ptptest::state().randomBounds.back() == 1001);
+        ptptest::state().millisNow = 3000 + drawn;
+        slave.update();
+        CHECK(slave.hasSelectedMaster());
+        ptptest::state().millisNow = 3001 + drawn;
+        slave.update();
+        CHECK(!slave.hasSelectedMaster());
+    }
+}
+
+// The board's random() starts from the same number at every power on, so two
+// boards switched on together would draw the same.
+static void testEachBoardDrawsItsOwnNumbers()
+{
+    ptptest::state().reset();
+    const auto seedOf = [](uint8_t lastOctet, uint32_t randomValue) {
+        ptptest::state().mac[5] = lastOctet;
+        ptptest::state().randomValue = randomValue;
+        ptptest::state().randomSeeds.clear();
+        TestPTP ptp(true, true, false);
+        ptp.begin();
+        CHECK_EQ(ptptest::state().randomSeeds.size(), 1);
+        return ptptest::state().randomSeeds.empty() ? 0 : ptptest::state().randomSeeds[0];
+    };
+    CHECK(seedOf(1, 7) != seedOf(2, 7));
+    // What the sketch has seeded it with is not thrown away.
+    CHECK(seedOf(1, 7) != seedOf(1, 8));
+}
+
 void runPtpBaseTests()
 {
+    testTheAnnounceTimeoutHasARandomPart();
+    testEachBoardDrawsItsOwnNumbers();
     testAPinnedMasterNeedsNoAnnounce();
     testNoTwoClocksAreMeasuredTogether();
     testARepeatedAnnounceIsOne();

@@ -30,6 +30,8 @@ constexpr int8_t MAX_LOG_INTERVAL = 7;
 //
 // Also how many of its own intervals a port that may be master listens for
 // after begin() before it takes the segment (§9.2.6.11).
+//
+// PTPBase::announceTimeoutMillis() adds a random part to both.
 constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
 
 namespace t41ptp
@@ -53,9 +55,10 @@ public:
     // Takes the newest Announce of a port, better or worse than its last one.
     // With no room left, that of a port not known yet is taken in place of a
     // worse one or not at all. The sequence ID tells a second Announce from the
-    // first delivered twice.
+    // first delivered twice. The timeout is how long the port may be silent
+    // from now on, which the caller draws anew each time.
     void record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
-                uint32_t intervalMs);
+                uint32_t intervalMs, uint32_t timeoutMs);
 
     // The best qualified master alive, or a null pointer.
     //
@@ -74,6 +77,7 @@ private:
         MasterDataset dataset;
         uint32_t heardAt = 0;
         uint32_t intervalMs = 0;
+        uint32_t timeoutMs = 0;
         uint16_t sequenceID = 0;
         bool used = false;
         bool qualified = false;

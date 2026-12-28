@@ -40,6 +40,7 @@ void StubState::reset()
     millisNow = 0;
     randomValue = 0;
     randomBounds.clear();
+    randomSeeds.clear();
 
     macFilters.clear();
     frameRx.clear();
@@ -105,6 +106,11 @@ uint32_t random(uint32_t howbig)
         return 0;
     }
     return ptptest::state().randomValue % howbig;
+}
+
+void randomSeed(uint32_t seed)
+{
+    ptptest::state().randomSeeds.push_back(seed);
 }
 
 void breakTime(time_t, tmElements_t &tm)

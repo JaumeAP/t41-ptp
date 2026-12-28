@@ -585,6 +585,8 @@ private:
     bool recordDelaySample(NanoTime delay);
     NanoTime filteredDelay() const;
     static unsigned long logIntervalToMillis(int8_t logInterval);
+    static unsigned long announceTimeoutMillis(unsigned long intervalMillis);
+    void seedRandom() const;
     unsigned long syncReceiptTimeoutMillis() const;
     void syncReceiptLost();
     void updateTimer();
@@ -762,6 +764,8 @@ private:
     // receipt timeout runs out.
     bool listening = false;
     unsigned long listeningSinceMillis = 0;
+    // For how long, drawn when it starts.
+    unsigned long listeningMillis = 0;
 
     // Whether a master has ever been chosen on this port.
     //

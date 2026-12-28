@@ -193,7 +193,8 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
     const unsigned long interval = logIntervalToMillis(usable ? announced : logAnnounceInterval);
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
     foreignMasters.record(candidate, sequenceID, static_cast<uint32_t>(millis()),
-                          static_cast<uint32_t>(interval));
+                          static_cast<uint32_t>(interval),
+                          static_cast<uint32_t>(announceTimeoutMillis(interval)));
     followBestMaster();
 }
 

@@ -193,6 +193,8 @@ void PTPBase::setLogSyncInterval(int8_t val)
 void PTPBase::setLogAnnounceInterval(int8_t val)
 {
     logAnnounceInterval = clampLogInterval(val);
+    // A port still in its first listening waits by the new one.
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
 }
 
 // Clamped like the one the wire carries.

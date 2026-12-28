@@ -6,7 +6,7 @@ namespace t41ptp
 {
 
 void ForeignMasterTable::record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
-                                uint32_t intervalMs)
+                                uint32_t intervalMs, uint32_t timeoutMs)
 {
     Record newest;
     newest.used = true;
@@ -14,6 +14,7 @@ void ForeignMasterTable::record(const MasterDataset &dataset, uint16_t sequenceI
     newest.sequenceID = sequenceID;
     newest.heardAt = now;
     newest.intervalMs = intervalMs;
+    newest.timeoutMs = timeoutMs;
 
     Record *slot = nullptr;
     for (Record &r : records)
@@ -68,8 +69,7 @@ void ForeignMasterTable::clear()
 
 bool ForeignMasterTable::isMaster(const Record &r, uint32_t now)
 {
-    return r.used && r.qualified &&
-           now - r.heardAt <= r.intervalMs * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS;
+    return r.used && r.qualified && now - r.heardAt <= r.timeoutMs;
 }
 
 // A path of 255 steps or more is never followed (§9.3.2.5).

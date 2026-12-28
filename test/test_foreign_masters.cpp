@@ -27,7 +27,8 @@ static void hear(ForeignMasterTable &table, const MasterDataset &dataset, uint32
                  uint32_t intervalMs)
 {
     static uint16_t sequenceID = 0;
-    table.record(dataset, sequenceID++, now, intervalMs);
+    table.record(dataset, sequenceID++, now, intervalMs,
+                 intervalMs * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS);
 }
 
 // The name of the best, or zero with none.
@@ -179,11 +180,11 @@ static void testTheWorstMakesRoom()
 static void testARepeatedSequenceIdIsNotASecondAnnounce()
 {
     ForeignMasterTable table;
-    table.record(masterNamed(1, 100), 7, 0, 1000);
-    table.record(masterNamed(1, 100), 7, 4000, 1000);
+    table.record(masterNamed(1, 100), 7, 0, 1000, 3000);
+    table.record(masterNamed(1, 100), 7, 4000, 1000, 3000);
     CHECK_EQ(bestOf(table, 4000), 0);
-    table.record(masterNamed(1, 100), 7, 4001, 1000);
-    table.record(masterNamed(1, 100), 8, 4001, 1000);
+    table.record(masterNamed(1, 100), 7, 4001, 1000, 3000);
+    table.record(masterNamed(1, 100), 8, 4001, 1000, 3000);
     CHECK_EQ(bestOf(table, 4001), 1);
 }
 

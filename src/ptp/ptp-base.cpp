@@ -346,8 +346,7 @@ void PTPBase::serviceAnnounceTimeout()
     followBestMaster();
 
     // Nobody better in all the time a master may be silent.
-    if (listening && (millis() - listeningSinceMillis) >
-                         logIntervalToMillis(logAnnounceInterval) * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS)
+    if (listening && (millis() - listeningSinceMillis) > listeningMillis)
     {
         listening = false;
         updatePortState();
@@ -498,6 +497,10 @@ void PTPBase::reset()
     clockID[5] = mac[3];
     clockID[6] = mac[4];
     clockID[7] = mac[5];
+    if (portState == PortState::Initializing)
+    {
+        seedRandom();
+    }
 
     syncExchange = SyncExchange();
     delayExchange = DelayExchange();
@@ -524,6 +527,7 @@ void PTPBase::reset()
     // off the air for three announce intervals.
     listening = bmcaEnabled && portState != PortState::Master;
     listeningSinceMillis = millis();
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
     delayValid = false;
     logSyncIntervalFromMaster = 0;
     lastSyncMillis = millis();
@@ -653,6 +657,34 @@ unsigned long PTPBase::logIntervalToMillis(int8_t logInterval)
     // 1000 / 2^n, rounded: add half the divisor before dividing.
     const unsigned long divisor = 1UL << static_cast<unsigned>(-logInterval);
     return (1000UL + divisor / 2UL) / divisor;
+}
+
+// How long an Announce is waited for: three intervals, and a random part of up
+// to one more, drawn each time.
+//
+// Without that part every port that hears the same master stop takes its place
+// at the same moment, and as many masters as there are ports announce until
+// they have heard each other twice.
+unsigned long PTPBase::announceTimeoutMillis(unsigned long intervalMillis)
+{
+    return intervalMillis * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS +
+           random(static_cast<uint32_t>(intervalMillis + 1));
+}
+
+// The numbers of random() start from the same place at every power on, so
+// boards switched on together would all draw the same. The clock identity sets
+// them apart. The number drawn first keeps whatever the sketch has seeded it
+// with.
+void PTPBase::seedRandom() const
+{
+    // FNV-1a, which spreads the last octet over the whole word: two boards of
+    // one batch differ in little else.
+    uint32_t hash = 2166136261U;
+    for (const uint8_t octet : clockID)
+    {
+        hash = (hash ^ octet) * 16777619U;
+    }
+    randomSeed(hash ^ random(0x7FFFFFFFU));
 }
 
 // How long the slave waits for a Sync before it stops believing its own
