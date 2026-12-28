@@ -41,7 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 ERROR_BOUND_NS = 100_000
 
 # The same with a path made longer by netem, which holds each message on a timer
-# and lets it go late: the clocks were up to 0.7 ms apart. A path with the wrong sign puts
+# and lets it go late: the clocks were up to 1.2 ms apart. A path with the wrong sign puts
 # the clocks 10 ms apart, and one that is not halved is measured as 10 ms.
 LONG_PATH_MS = 5
 LONG_PATH_BOUND_NS = 2_000_000
@@ -367,7 +367,9 @@ def settled(daemon, node, sign=1, shift=0, seconds=20, bound=ERROR_BOUND_NS):
     try:
         eventually(seconds, "", within)
     except TimedOut:
-        worst = max((abs(e) for e in last), default=None)
+        if len(last) < 20:
+            raise RuntimeError(f"only {len(last)} errors of the clocks measured, not 20") from None
+        worst = max(abs(e) for e in last)
         raise Failed(f"the clocks are {worst} ns apart, not {bound}") from None
     last = [sign * e for e in last]
     return (f"true error median {statistics.median(last) / 1000:+.1f} us, "
@@ -397,13 +399,16 @@ def follows_ptp4l(lab, mechanism="E2E", path_ms=0):
     if path_ms:
         # The lock asks for less than the noise of netem: it does not hold here.
         bound = LONG_PATH_BOUND_NS
-        delay = eventually(20, "a path measured", lambda: slave.now().get("delay"))
+        eventually(20, "a path measured", lambda: slave.now().get("delay"))
     else:
         bound = ERROR_BOUND_NS
         eventually(20, "locked", lambda: slave.now().get("lock", 0) >= 16)
-        delay = slave.now()["delay"]
     added = path_ms * 1_000_000
-    check(max(0, added - bound) < delay < added + bound, f"a path of {delay} ns")
+    try:
+        # The first measurements may be of a message that was held up.
+        eventually(5, "", lambda: max(0, added - bound) < slave.now()["delay"] < added + bound)
+    except TimedOut:
+        raise Failed(f"a path of {slave.now()['delay']} ns") from None
     result = settled(master, slave, bound=bound)
     now = slave.now()
     check(now["failures"] == 0, f"{now['failures']} sends failed")
@@ -471,12 +476,15 @@ def chooses_alike(lab, better, worse, better_is_t41, better_last=False):
     def both_follow(who):
         return lambda: all(s.master() == who.identity for s in slaves)
 
+    # A library that chooses wrongly may pass by the right one while the masters
+    # start, and be found out at any of these: all of them name what it missed.
     eventually(10, "both slaves follow the better master", both_follow(best))
     if not better_is_t41:
-        eventually(5, "the library stands aside", lambda: other.now().get("state") == "PASSIVE")
+        eventually(5, "the library stands aside for the better master",
+                   lambda: other.now().get("state") == "PASSIVE")
     # And they stay: nothing the worse one says moves them.
     time.sleep(1)
-    check(both_follow(best)(), "a slave has gone to the worse master")
+    check(both_follow(best)(), "a slave has left the better master")
 
     best.stop()
     left = time.monotonic()
@@ -486,7 +494,7 @@ def chooses_alike(lab, better, worse, better_is_t41, better_last=False):
     best.start()
     back = time.monotonic()
     # ptp4l and this library listen for a timeout before they are master.
-    eventually(10, "both slaves are back with the better one", both_follow(best))
+    eventually(10, "both slaves are back with the better master", both_follow(best))
     return f"left in {left:.1f} s, back in {time.monotonic() - back:.1f} s"
 
 
@@ -561,7 +569,7 @@ SCENARIOS = {
                         "better_last": True},
         [("priority1 the other way round", ("ptp-bmca.h",
           "return candidate.priority1 < current.priority1;",
-          "return candidate.priority1 > current.priority1;"), "follow the better"),
+          "return candidate.priority1 > current.priority1;"), "the better master"),
          ("a master is never missed", ("ptp-foreign-masters.h",
           "RECEIPT_TIMEOUT_INTERVALS = 3;", "RECEIPT_TIMEOUT_INTERVALS = 300;"),
           "the one that is left")]),
@@ -570,12 +578,12 @@ SCENARIOS = {
                         "better_is_t41": True, "better_last": True},
         [("clockClass the other way round", ("ptp-bmca.h",
           "return candidate.clockClass < current.clockClass;",
-          "return candidate.clockClass > current.clockClass;"), "follow the better")]),
+          "return candidate.clockClass > current.clockClass;"), "the better master")]),
     "choice-identity": (
         chooses_alike, {"better": {}, "worse": {}, "better_is_t41": False},
         [("identity the other way round", ("ptp-bmca.h",
           "sizeof(candidate.grandmasterIdentity)) < 0;",
-          "sizeof(candidate.grandmasterIdentity)) > 0;"), "follow the better")]),
+          "sizeof(candidate.grandmasterIdentity)) > 0;"), "the better master")]),
     "domain": (
         another_domain, {},
         [("the domain is not looked at", ("ptp-parse.cpp", "if (domainNumer != domainNumber)",
@@ -592,7 +600,13 @@ def run(name, node, clock, folder):
     begun = time.monotonic()
     try:
         with Lab(node, clock, folder) as lab:
-            said, ended = scenario(lab, **options), "well"
+            try:
+                said, ended = scenario(lab, **options), "well"
+            finally:
+                # Whatever the scenario says, it says nothing with one of its
+                # programs dead: Died takes the place of what was raised.
+                for program in lab.programs:
+                    program.check_alive()
     except Failed as reason:
         said, ended = str(reason), "failed"
     except Exception as reason:  # pylint: disable=broad-except
