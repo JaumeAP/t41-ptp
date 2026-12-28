@@ -39,8 +39,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # exchange, is far above it even when only half of it reaches the clock.
 ERROR_BOUND_NS = 100_000
 
-# Seconds an announce receipt timeout takes with the intervals used here, 3 x
-# 0.25 s, with as much again and a second for a busy machine.
+# Seconds until the one that is left is followed, with the intervals of 0.25 s used
+# here: a timeout of three intervals and a random part of up to one more, two
+# Announces, and a second for a busy machine.
 FAILOVER_S = 2.5
 
 
@@ -66,7 +67,8 @@ def eventually(seconds, what, test):
 
 # ------------------------------------------------------------------ building
 
-LIBRARY = ["ptp-base", "ptp-config", "ptp-discipline", "ptp-parse", "ptp-send", "ptp-servo", "l3ptp"]
+LIBRARY = ["ptp-base", "ptp-config", "ptp-discipline", "ptp-foreign-masters", "ptp-parse", "ptp-send",
+           "ptp-servo", "l3ptp"]
 
 
 def build_node(folder, change=None):
@@ -452,8 +454,8 @@ SCENARIOS = {
         [("one Announce is enough", ("ptp-foreign-masters.h",
           "bool qualified = false;", "bool qualified = true;"), "chosen after"),
          ("a millisecond in the offset", ("ptp-discipline.cpp",
-          "currentOffset = (t2 - t1) - currentDelay +",
-          "currentOffset = (t2 - t1) - currentDelay + 1000000 +"), "apart")]),
+          "currentOffset = (x.t2 - x.t1) - currentDelay +",
+          "currentOffset = (x.t2 - x.t1) - currentDelay + 1000000 +"), "apart")]),
     "slave-p2p": (
         follows_ptp4l, {"mechanism": "P2P"},
         [("a Delay_Req in place of the Pdelay_Req", ("ptp-send.cpp", "type=2;", "type=1;"),

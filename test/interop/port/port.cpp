@@ -35,6 +35,9 @@ uint32_t random(uint32_t howbig)
     return howbig == 0 ? 0 : static_cast<uint32_t>(generator() % howbig);
 }
 
+// Each program starts from a number of the system's already.
+void randomSeed(uint32_t) {}
+
 namespace port
 {
 
