@@ -143,7 +143,7 @@ ForeignMasterTable::Record *ForeignMasterTable::makeRoom(const MasterDataset &ne
             victim = &r;
         }
     }
-    return isWorse(victim->dataset, newcomer) ? victim : nullptr;
+    return victim != nullptr && isWorse(victim->dataset, newcomer) ? victim : nullptr;
 }
 
 // Not used, or too old for another Announce to be the second.
