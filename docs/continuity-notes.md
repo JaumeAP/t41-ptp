@@ -34,8 +34,9 @@ the example for the board through PlatformIO; run it locally on the Mac, never i
    due for 24.8 days is also taken as due later, up to as long again. Every other time comparison
    is a difference and survives the wrap; the reference input and the foreign masters are
    forgotten long before.
-3. **Nothing has ever run on hardware.** No board execution, no PPS input, no interoperability
-   with another implementation, no measured synchronisation accuracy. The board build compiles
-   and links; that is all it says.
+3. **Nothing has ever run on hardware.** No board execution, no PPS input, no measured
+   synchronisation accuracy. The board build compiles and links; that is all it says. The
+   library does synchronise with another implementation, ptp4l, on Linux with software
+   timestamps: `test/interop/run.py`.
 
 What the last reviews left for later is in [deferred-findings.md](deferred-findings.md).

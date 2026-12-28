@@ -106,6 +106,10 @@ A line that names no commit is part of `439aca2`, where the commits of the first
 71. `ptp-base.cpp`, `serviceExternalReference()`: a reference that had gone counted as present again for three seconds after 49.7 days, when `millis()` comes round (`f52f033`).
 72. `ptp-base.h`, `l2ptp.h`: the clock identity and the frame buffer began as whatever the memory held, and `getClockIdentity()` before `begin()` said so (`2771521`).
 
+## Against ptp4l
+
+`test/interop/run.py` runs this library against ptp4l of linuxptp 4.0. No difference between the two needed a correction here. What it does not cover: hardware timestamps; a one-step `Sync`, which ptp4l does not send with software timestamps; transparent clocks; and the multicast group of the peer delay messages, since ptp4l takes them on either. The host tests cover the last three on this side.
+
 ## The Ethernet driver
 
 `libraries/QNEthernet` starts from [HedgeHawk's `ieee1588-2-fix`](https://github.com/HedgeHawk/QNEthernet/tree/ieee1588-2-fix), the branch upstream uses.

@@ -17,7 +17,7 @@ The parts this runs on, and where they can be ordered, are in
 - Working Teensy Arduino environment
 
 This is the repository `JaumeAP/t41-ptp`, which the `JaumeAP/AES67` monorepo
-also carries as a package. The two libraries it needs arrive differently, and the
+carries as a submodule. The two libraries it needs arrive differently, and the
 difference is whose code it is.
 
 - `libraries/QNEthernet` — QNEthernet with IEEE 1588 support: [HedgeHawk's `ieee1588-2-fix`](https://github.com/HedgeHawk/QNEthernet/tree/ieee1588-2-fix) plus this fork's own commits. A `git subtree`, not a submodule and not a bare copy: upstream's 617 commits are commits of THIS repository, under this path, so `git log` answers where any line came from and a clone needs nothing initialised. Bringing later upstream work in, if there ever is any worth having:
@@ -130,6 +130,15 @@ Its assertions cover the message parsers and their length guards, the end-to-end
     make -C test board
 
 It needs PlatformIO on the path (`PIO=` overrides the command). Nothing it produces is versioned; `make -C test clean` removes it along with the host binary.
+
+`test/interop/run.py` runs this library against ptp4l, the daemon of linuxptp, on Linux and without a board: following it, leading it, end to end and peer to peer, choosing the same master as it does, and leaving other domains alone. Each runs in network namespaces of its own with software timestamps, and `--broken` runs each again with a fault put into the library, which it has to notice:
+
+    sudo apt install linuxptp
+    sudo python3 test/interop/run.py --broken
+
+What it cannot say anything about is the board: its hardware timestamps, and how close two boards get.
+
+`.github/workflows/checks.yml` runs the host tests and this check on every pull request and on `main`.
 
 `scripts/gate.sh` is the gate: it runs the host tests with `-Werror`, the analysers, the sanitizers and the parser fuzzer with `AES67_ANALYSE=1`, and the board build with `--board` when PlatformIO is there. The monorepo's own gate calls it along with every other package's.
 
