@@ -600,15 +600,12 @@ private:
     // timestamp takes it. Run before anything that could send, and again
     // after anything that did.
     void serviceTxTimestamps();
-    // Gives up the request in flight, and with it the half of an exchange
-    // that would otherwise wait to be paired with the next one's.
-    void abandonDelayRequest();
     // Whether the one transmit timestamp the hardware holds is already
     // owed to something. Only one message at a time may be waiting for
     // it: anything else sent meanwhile would take it.
     bool txTimestampOwed() const
     {
-        return peerResponsePending || syncFollowUpPending || delayRequestPending;
+        return peerResponsePending || syncFollowUpPending || delayExchange.departureAwaited;
     }
     void followUpMessage(const timespec &send_ts, uint16_t sequenceID);
     void delayResponseMessage(const uint8_t *request_buf, uint16_t sequenceID, const timespec &request_recv_ts);
@@ -682,59 +679,102 @@ private:
     // otherwise followed. ProfileSettings already defaulted to 1.
     int8_t logAnnounceInterval = 1;
     uint16_t delayRequestSequenceID = 0;
-    uint16_t syncSequenceID=0;
     uint16_t syncServerSequenceID = 0;
     uint16_t announceServerSequenceID = 0;
 
-    // Where the current Sync exchange stands.
+    // What the port holds of the Sync it follows: the pair under way, and the
+    // times of the pair before it.
     //
-    // These two used to be read off syncSequenceID and followUpSequenceID,
-    // which were zeroed once the pair had been seen and so served as both
-    // the sequence number and the flag. Kept apart, syncSequenceID now only
-    // says which Sync a Follow_Up has to match.
-    //
-    // syncCycleActive: a Sync has arrived whose Follow_Up has not.
-    // syncPairMatched: a matching pair is waiting for its Delay_Req.
-    bool syncCycleActive = false;
-    bool syncPairMatched = false;
+    // One object, so that forgetting it is an assignment. It was a dozen
+    // members, cleared by lists that did not agree on which.
+    struct SyncExchange
+    {
+        // A Sync has arrived whose Follow_Up has not.
+        bool followUpAwaited = false;
+        // T1 and T2 are there and the servo has not had them.
+        bool pairUpdated = false;
+        // The same pair, still waiting for its Delay_Req.
+        bool requestDue = false;
+        // The pair before it can be measured against.
+        bool lastValid = false;
 
-    // The Delay_Req (or Pdelay_Req) still waiting for its answer.
-    //
-    // Nothing tied a response to a request before: any Delay_Resp carrying
-    // our clock identity set T4, whatever its sequence ID. A duplicate, or
-    // the late answer to an earlier request, therefore landed in the
-    // current exchange and produced a delay measured across two different
-    // round trips.
-    uint16_t outstandingRequestSequenceID = 0;
-    bool requestOutstanding = false;
-    bool delayResponseSeen = false;
+        // Which Sync a Follow_Up has to match, and the port it came from.
+        //
+        // With no master chosen a Sync is taken from anybody, and its
+        // Follow_Up was matched by the sequence ID alone: T1 of one master
+        // went with T2 of another's Sync. The two are one message in two
+        // halves, from one port (IEEE 1588-2008 §7.3.7 and §9.5.4).
+        uint16_t sequenceID = 0;
+        uint8_t source[10] = {0};
+        // The correctionField of the Sync, taken off together with that of
+        // the Follow_Up (§11.2).
+        NanoTime correction = 0;
 
-    // The sourcePortIdentity of the Pdelay_Resp now waiting for its
-    // Follow_Up.
-    //
-    // The two halves of a peer-delay answer were tied to each other by
-    // the sequence ID and by our own requestingPortIdentity alone, both
-    // of which are in the Pdelay_Resp for anyone on the segment to read.
-    // Any other device could therefore send the Follow_Up: T5 came from
-    // it, T4 from the real peer, and the link delay was the difference
-    // between two clocks that had never met. 1588 clause 11.4.3 pairs
-    // them by the responder's own identity, which is what this holds.
-    uint8_t peerResponderIdentity[10] = {0};
+        NanoTime t1 = -1;
+        NanoTime t1last = -1;
+        NanoTime t2 = -1;
+        NanoTime t2last = -1;
+        // T2 of the Sync whose Follow_Up has not come.
+        NanoTime t2new = -1;
+        // What the servo is about to correct of the offset measured with t2,
+        // by rate and not by a step. t2 is what the timer read and moves only
+        // when the timer is stepped; the next pair takes this off as well.
+        NanoTime fineCorrection = 0;
+    };
+    SyncExchange syncExchange;
 
-    // The port the Sync now waiting for its Follow_Up came from, and the
-    // correctionField it carried.
+    // The Delay_Req or Pdelay_Req under way and what has come back for it.
     //
-    // With no master chosen a Sync is taken from anybody, and its Follow_Up
-    // was matched by the sequence ID alone: T1 of one master went with T2 of
-    // another's Sync. The two are one message in two halves, from one port
-    // (IEEE 1588-2008 §7.3.7 and §9.5.4). The correction of the first half
-    // was read by nobody (§11.2 takes both off).
-    uint8_t syncSourceIdentity[10] = {0};
-    NanoTime syncCorrection = 0;
+    // One object for the same reason. A request starts from an empty one, so
+    // that nothing of the exchange before is paired with it.
+    struct DelayExchange
+    {
+        // The request still waits for its answer.
+        //
+        // Nothing tied a response to a request before: any Delay_Resp
+        // carrying our clock identity set T4, whatever its sequence ID. A
+        // duplicate, or the late answer to an earlier request, therefore
+        // landed in the current exchange and produced a delay measured across
+        // two different round trips.
+        bool answerAwaited = false;
+        // The Pdelay_Resp has come and its Follow_Up has not.
+        bool followUpAwaited = false;
+        // The hardware owes the request its T3, until the time given. The
+        // same one at a time as the two answers below.
+        bool departureAwaited = false;
+        unsigned long departureDeadlineMillis = 0;
 
-    // The port whose Sync the request in flight is measured against, and so
-    // the only one whose Delay_Resp completes it.
-    uint8_t requestMasterIdentity[10] = {0};
+        uint16_t sequenceID = 0;
+        // End to end, the port whose Sync the request is measured against, and
+        // so the only one whose Delay_Resp completes it.
+        uint8_t master[10] = {0};
+        // Peer to peer, the port that sent the Pdelay_Resp.
+        //
+        // The two halves of a peer-delay answer were tied to each other by
+        // the sequence ID and by our own requestingPortIdentity alone, both
+        // of which are in the Pdelay_Resp for anyone on the segment to read.
+        // Any other device could therefore send the Follow_Up: T5 came from
+        // it, T4 from the real peer, and the link delay was the difference
+        // between two clocks that had never met. 1588 clause 11.4.3 pairs
+        // them by the responder's own identity, which is what this holds.
+        uint8_t responder[10] = {0};
+
+        // T1 and T2 as they stood when the request went out. The path delay
+        // is worked out from those, not from whatever they have become by the
+        // time the answer arrives: with the request paced, an answer can
+        // cross a Sync.
+        NanoTime t1 = -1;
+        NanoTime t2 = -1;
+        NanoTime t3 = -1;
+        NanoTime t4 = -1;
+        NanoTime t5 = -1;
+        NanoTime t6 = -1;
+        bool t3updated = false;
+        bool t4updated = false;
+        bool t5updated = false;
+        bool t6updated = false;
+    };
+    DelayExchange delayExchange;
 
     // The rate the master asks for its Delay_Req messages at, taken from
     // the logMessageInterval of the Delay_Resp, and when the next one is
@@ -782,39 +822,11 @@ private:
     int8_t logSyncIntervalFromMaster = 0;
     unsigned long lastSyncMillis = 0;
     bool syncReceiptValid = false;
-    NanoTime t1=-1;
-    NanoTime t1last = -1;
-    NanoTime t2 = -1;
-    NanoTime t2last = -1;
-    NanoTime t2new = -1;
-    // What the servo is about to correct of the offset measured with t2, by
-    // rate and not by a step. t2 is what the timer read and moves only when the
-    // timer is stepped; the next pair takes this off as well.
-    NanoTime fineCorrection = 0;
-    NanoTime t3 = -1;
-    NanoTime t4 = -1;
-    NanoTime t5 = -1;
-    NanoTime t6 = -1;
-
-    // T1 and T2 as they stood when the Delay_Req went out. The path delay
-    // is worked out from those, not from whatever T1 and T2 have become
-    // by the time the answer arrives: with the request paced, an answer
-    // can now cross a Sync.
-    NanoTime requestT1 = -1;
-    NanoTime requestT2 = -1;
 
     // Whether a path delay has ever been measured. Nothing can be said
     // about the offset before that.
     bool delayValid = false;
 
-    bool t1updated=false;
-    bool t2updated=false;
-    bool t3updated=false;
-    bool t4updated=false;
-    bool t5updated=false;
-    bool t6updated=false;
-    bool t1lastvalid=false;
-    bool t2lastvalid=false;
     volatile bool ppsupdated=false;
 
     // The pair the external reference last delivered.
@@ -871,11 +883,6 @@ private:
     bool syncFollowUpPending = false;
     uint16_t syncFollowUpSequenceID = 0;
     unsigned long syncFollowUpDeadlineMillis = 0;
-
-    // A Delay_Req or Pdelay_Req whose T3 is still waiting for the
-    // transmit timestamp. The same one at a time as the two above.
-    bool delayRequestPending = false;
-    unsigned long delayRequestDeadlineMillis = 0;
 
     // The window the delay minimum is taken over.
     NanoTime delaySamples[MAX_DELAY_FILTER_SAMPLES] = {0};

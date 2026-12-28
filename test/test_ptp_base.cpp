@@ -4584,6 +4584,30 @@ static void testAReferenceGoneIsNotBackWhenTheTimeWraps()
     CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
 }
 
+// §11.4: the peer delay is measured with the neighbour, whichever master there
+// is. Losing the master used to give up the exchange under way with it.
+static void testLosingTheMasterLeavesThePeerExchangeAlone()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, true);
+    ptp.begin();
+    ptp.setLogMinDelayReqInterval(7);  // one request in this test
+    const NanoTime base = 1000000000LL;
+    ptptest::state().randomValue = 100000;
+    setTxTimestamp(base);
+    feedSyncPair(ptp, kMasterA, 1, base, base + 10000);
+    CHECK_EQ(countSentOfType(ptp, 2), 1);
+    const uint16_t sequenceID = lastSentSequenceID(ptp);
+
+    ptptest::state().millisNow = 3001;
+    ptp.update();
+    CHECK(!ptp.isSyncReceiptValid());
+    ptp.feed(makeResponse(3, sequenceID, base + 10000), base + 21000);
+    ptp.feed(makePdelayRespFollowUp(sequenceID, base + 11000), 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
 // The reference steps the clock between two Sync pairs. T2 of the first was read
 // before the step and stayed as it was, and the second measured the step as
 // drift: 5 us in 4 s, enough for the servo to correct the frequency.
@@ -4642,6 +4666,7 @@ static void testAStepByTheReferenceIsNotDriftForTheSync()
 void runPtpBaseTests()
 {
     testAStepByTheReferenceIsNotDriftForTheSync();
+    testLosingTheMasterLeavesThePeerExchangeAlone();
     testTheTimescaleFollowsTheClockClass();
     testAReferenceGoneIsNotBackWhenTheTimeWraps();
     testAStepDoesNotGoIntoThePathDelay();

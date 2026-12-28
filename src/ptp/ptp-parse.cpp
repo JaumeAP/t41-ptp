@@ -279,12 +279,12 @@ bool PTPBase::fromSelectedMaster(const uint8_t *buf) const
 }
 
 void PTPBase::setT2(NanoTime ts){
-    t2new = ts;
-    
+    syncExchange.t2new = ts;
+
     if (logging)
     {
         Serial.print("T2 Sync  receive timestamp=");
-        printTime(t2new);
+        printTime(ts);
     }
 }
 
@@ -304,10 +304,10 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     // master that has just started counts from, and it comes round again
     // every 65536 messages. Both were dropped before.
     setT2(timespecToNanoTime(recv_ts));
-    syncSequenceID = sequenceID;
+    syncExchange.sequenceID = sequenceID;
     for (int i = 0; i < 10; i++)
     {
-        syncSourceIdentity[i] = buf[20 + i];
+        syncExchange.source[i] = buf[20 + i];
     }
 
     // The master is talking, and this is the rate it says it talks at.
@@ -322,55 +322,55 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     if (twoStepFlag > 0)
     {
         // T1 arrives in the Follow_Up.
-        syncCycleActive = true;
-        syncCorrection = bufferToCorrection(buf);
+        syncExchange.followUpAwaited = true;
+        syncExchange.correction = bufferToCorrection(buf);
     }
     else
     {
         // One-step: the Sync carries its own origin timestamp, and there
         // is no Follow_Up to wait for. A one-step master used to be
         // ignored outright -- no Sync of its was ever accepted.
-        syncCycleActive = false;
-        syncPairMatched = true;
+        syncExchange.followUpAwaited = false;
         setT1(addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf)));
     }
 }
 
 void PTPBase::setT1(NanoTime ts){
-	t1last = t1;
-    t1lastvalid = t1last > 0;
-    t1 = ts;
-    t1updated = true;
-    
-    t2last = t2 + fineCorrection; // Update T2 only if valid T1 data was received. Otherwise T2last and T1last might not be frrom the same sequenceID
-    t2lastvalid = t2last > 0;
-    t2 = t2new;
-    fineCorrection = 0;
-    t2updated = true;
+    SyncExchange &x = syncExchange;
+    x.t1last = x.t1;
+    x.t1 = ts;
+
+    // Update T2 only if valid T1 data was received. Otherwise T2last and T1last might not be frrom the same sequenceID
+    x.t2last = x.t2 + x.fineCorrection;
+    x.t2 = x.t2new;
+    x.fineCorrection = 0;
+
+    x.lastValid = x.t1last > 0 && x.t2last > 0;
+    x.pairUpdated = true;
+    x.requestDue = true;
 
     if (logging)
     {
         Serial.print("T1 Sync  send    timestamp=");
-        printTime(t1);
+        printTime(ts);
     }
 }
 
 void PTPBase::parseFollowUpMessage(const uint8_t *buf)
 {
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
-    // syncCycleActive keeps a repeated Follow_Up from arming a second
+    // followUpAwaited keeps a repeated Follow_Up from arming a second
     // Delay_Req for a Sync that has already been answered, and keeps a
     // Follow_Up to a one-step Sync out. The port is compared as well as the
-    // sequence ID: see syncSourceIdentity.
-    if(syncCycleActive && sequenceID == syncSequenceID && sentBy(buf, syncSourceIdentity) &&
-       canBeMeasured(buf))
+    // sequence ID: see SyncExchange.
+    if(syncExchange.followUpAwaited && sequenceID == syncExchange.sequenceID &&
+       sentBy(buf, syncExchange.source) && canBeMeasured(buf))
     {
-        syncCycleActive = false;
-        syncPairMatched = true;
+        syncExchange.followUpAwaited = false;
         // The corrections of both halves: a transparent clock on the path may
         // write in either (IEEE 1588-2008 §11.2). Only the Follow_Up's used to
         // be taken.
-        setT1(addSaturating(addSaturating(bufferToNanoTime(buf), syncCorrection),
+        setT1(addSaturating(addSaturating(bufferToNanoTime(buf), syncExchange.correction),
                             bufferToCorrection(buf)));
         if (logging > 1)
         {
@@ -380,12 +380,12 @@ void PTPBase::parseFollowUpMessage(const uint8_t *buf)
 }
 
 void PTPBase::setT4(NanoTime ts){
-	t4 = ts;
-    t4updated = true;
+    delayExchange.t4 = ts;
+    delayExchange.t4updated = true;
     if (logging)
     {
         Serial.print("T4 Delay receive timestamp=");
-        printTime(t4);
+        printTime(ts);
     }
 }
 
@@ -409,28 +409,28 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
     // End to end, from the port whose Sync the request is measured against:
     // every master on the segment hears a multicast Delay_Req, and with none
     // chosen the answer of any of them was taken.
-    const bool answersOurRequest = requestOutstanding &&
-                                   sequenceID == outstandingRequestSequenceID &&
-                                   (p2p || sentBy(buf, requestMasterIdentity));
+    const bool answersOurRequest = delayExchange.answerAwaited &&
+                                   sequenceID == delayExchange.sequenceID &&
+                                   (p2p || sentBy(buf, delayExchange.master));
     if (answersOurRequest && requestingPortIdentityMatches(buf) && canBeMeasured(buf))
     {
         // One answer per request: a duplicate no longer overwrites T4.
-        requestOutstanding = false;
+        delayExchange.answerAwaited = false;
         // Only the peer-delay exchange has a Follow_Up to order, and it
         // has to come from the port that sent this answer. One-step there is
         // none: the time the peer held the request is in the correctionField
         // (IEEE 1588-2008 §11.4.3), so it left when it arrived. The Follow_Up
         // was waited for, and no delay was ever measured to such a peer.
         const bool twoStep = (buf[6] & 0x02) != 0;
-        delayResponseSeen = p2p && twoStep;
+        delayExchange.followUpAwaited = p2p && twoStep;
         if (p2p && !twoStep)
         {
-            t5 = bufferToNanoTime(buf);
-            t5updated = true;
+            delayExchange.t5 = bufferToNanoTime(buf);
+            delayExchange.t5updated = true;
         }
         for (int i = 0; i < 10; i++)
         {
-            peerResponderIdentity[i] = buf[20 + i];
+            delayExchange.responder[i] = buf[20 + i];
         }
         // The rate this master wants its requests at.
         const int8_t announced = (int8_t)buf[33];
@@ -439,8 +439,8 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
             logMinDelayReqInterval = announced;
         }
         setT4(addSaturating(bufferToNanoTime(buf), -bufferToCorrection(buf)));
-        t6 = timespecToNanoTime(recv_ts);
-        t6updated = true;
+        delayExchange.t6 = timespecToNanoTime(recv_ts);
+        delayExchange.t6updated = true;
         if (logging > 1)
         {
             Serial.printf("T4 corrected by -%" PRId64 "\n", bufferToCorrection(buf));
@@ -449,7 +449,7 @@ void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv
         {
             if(p2p){
                 Serial.print("T6 Resp  receive timestamp=");
-                printTime(t6);
+                printTime(delayExchange.t6);
             }else{
                 Serial.println("");
             }
@@ -461,23 +461,24 @@ void PTPBase::parseDelayResponseFollowUpMessage(const uint8_t *buf)
 {
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
     // Only after the Pdelay_Resp it belongs to, and for the same request.
-    const bool followsOurResponse = delayResponseSeen && sequenceID == outstandingRequestSequenceID;
+    const bool followsOurResponse =
+        delayExchange.followUpAwaited && sequenceID == delayExchange.sequenceID;
     // From the peer that sent the Pdelay_Resp, and not merely from
-    // somebody who saw it go by. See peerResponderIdentity.
-    if (followsOurResponse && sentBy(buf, peerResponderIdentity) &&
+    // somebody who saw it go by. See DelayExchange::responder.
+    if (followsOurResponse && sentBy(buf, delayExchange.responder) &&
         requestingPortIdentityMatches(buf) && canBeMeasured(buf))
     {
-        delayResponseSeen = false;
+        delayExchange.followUpAwaited = false;
         // Added, not subtracted, and for the same reason T1 adds the
         // Sync's: this timestamp is on the far side of the subtraction in
         // updateDelay(), so adding here takes the correction OUT of the
         // measured delay, which is what 1588 asks for.
-        t5 = addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf));
-        t5updated = true;
+        delayExchange.t5 = addSaturating(bufferToNanoTime(buf), bufferToCorrection(buf));
+        delayExchange.t5updated = true;
         if (logging)
         {
             Serial.print("T5 Resp  send    timestamp=");
-            printTime(t5);
+            printTime(delayExchange.t5);
             Serial.println("");
         }
     }    
@@ -524,11 +525,11 @@ void PTPBase::parsePeerDelayRequestMessage(const uint8_t *buf, const timespec &r
 }
 
 void PTPBase::setT3(NanoTime ts){
-	t3 = ts;
-    t3updated = true;
+    delayExchange.t3 = ts;
+    delayExchange.t3updated = true;
     if (logging)
     {
         Serial.print("T3 Delay send    timestamp=");
-        printTime(t3);
+        printTime(ts);
     }
 }

@@ -259,17 +259,14 @@ void PTPBase::serviceDelayExchange()
     // arrival. At eight Sync a second that is a Delay_Resp and a
     // Sync pair drained together, which is an ordinary pass through
     // update() rather than a rare one.
-    bool delayExchangeComplete = t3updated && t4updated;
+    bool complete = delayExchange.t3updated && delayExchange.t4updated;
     if(p2p){
-        delayExchangeComplete &= t5updated && t6updated;
+        complete &= delayExchange.t5updated && delayExchange.t6updated;
     }
-    if (delayExchangeComplete)
+    if (complete)
     {
-        t3updated = false;
-        t4updated = false;
-        t5updated = false;
-        t6updated = false;
         updateDelay();
+        delayExchange = DelayExchange();
     }
 }
 
@@ -296,8 +293,8 @@ void PTPBase::serviceDelayRequestPacing()
     // The end-to-end request stays where it was: its measurement is
     // taken against the T1 and T2 of a Sync pair, so there is nothing
     // to ask for until one has arrived.
-    const bool requestDue = p2p || syncPairMatched;
-    syncPairMatched = false;
+    const bool requestDue = p2p || syncExchange.requestDue;
+    syncExchange.requestDue = false;
     if (requestDue)
     {
         // Not before the interval this port measures at says so.
@@ -322,10 +319,9 @@ void PTPBase::serviceSyncPair()
 
     // Every Sync pair corrects the clock, against the delay last
     // measured. That is what a delay measured every so often is for.
-    if (t1updated && t2updated)
+    if (syncExchange.pairUpdated)
     {
-        t1updated = false;
-        t2updated = false;
+        syncExchange.pairUpdated = false;
         // Not while a newer Sync is already in flight: T1 and T2 would
         // then belong to an exchange the rest of the timestamps do not.
         //
@@ -336,11 +332,10 @@ void PTPBase::serviceSyncPair()
         // held by the reference it is wired to -- two servos pulling
         // the same oscillator. The network takes it back on its own
         // once EXTERNAL_REFERENCE_TIMEOUT_MS have passed with no edge.
-        if (delayValid && t1lastvalid && t2lastvalid && !syncCycleActive &&
+        if (delayValid && syncExchange.lastValid && !syncExchange.followUpAwaited &&
             !externalReferenceLive())
         {
-            t1lastvalid = false;
-            t2lastvalid = false;
+            syncExchange.lastValid = false;
             updateTimer();
         }
     }
@@ -387,7 +382,7 @@ void PTPBase::followBestMaster()
         bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid;
         for (int i = 0; i < 10 && alreadyFollowed; i++)
         {
-            alreadyFollowed = best->portIdentity[i] == syncSourceIdentity[i];
+            alreadyFollowed = best->portIdentity[i] == syncExchange.source[i];
         }
         if (!alreadyFollowed)
         {
@@ -515,24 +510,9 @@ void PTPBase::reset()
     clockID[6] = mac[4];
     clockID[7] = mac[5];
 
-    t1 = -1;
-    t1last = -1;
-    t2 = -1;
-    t2last = -1;
-    t2new = -1;
-    t3 = -1;
-    t4 = -1;
-    t5 = -1;
-    t6 = -1;
+    syncExchange = SyncExchange();
+    delayExchange = DelayExchange();
 
-    t1updated = false;
-    t2updated = false;
-    t3updated = false;
-    t4updated = false;
-    t5updated = false;
-    t6updated = false;
-    t1lastvalid = false;
-    t2lastvalid = false;
     ppsupdated = false;
     ppsT1 = 0;
     ppsT2 = 0;
@@ -540,15 +520,10 @@ void PTPBase::reset()
     ppsT2last = 0;
     externalReferenceSeen = false;
 
-    // The exchange in progress and everything derived from it. These were
-    // left standing before, so after a reset getLockCount() still reported
-    // the lock the discarded state had reached and getOffset() still
-    // returned a measurement taken against timestamps that no longer exist.
-    syncSequenceID = 0;
-    syncCycleActive = false;
-    syncPairMatched = false;
-    requestOutstanding = false;
-    delayResponseSeen = false;
+    // Everything derived from the exchanges. These were left standing
+    // before, so after a reset getLockCount() still reported the lock the
+    // discarded state had reached and getOffset() still returned a
+    // measurement taken against timestamps that no longer exist.
     logMinDelayReqInterval = 0;
     nextDelayRequestMillis = millis();
     foreignMasters.clear();
@@ -559,8 +534,6 @@ void PTPBase::reset()
     // before it takes it.
     listening = bmcaEnabled;
     listeningSinceMillis = millis();
-    requestT1 = -1;
-    requestT2 = -1;
     delayValid = false;
     logSyncIntervalFromMaster = 0;
     lastSyncMillis = millis();
@@ -569,7 +542,6 @@ void PTPBase::reset()
     delaySampleIndex = 0;
     peerResponsePending = false;
     syncFollowUpPending = false;
-    delayRequestPending = false;
     currentOffset = 0;
     currentDelay = 0;
     servo = t41ptp::ServoState();
@@ -712,30 +684,15 @@ void PTPBase::syncReceiptLost()
     syncReceiptValid = false;
     servo.lockCount = 0;
 
-    syncCycleActive = false;
-    syncPairMatched = false;
-    requestOutstanding = false;
-    delayResponseSeen = false;
-    delayRequestPending = false;
-
-    t1updated = false;
-    t2updated = false;
-    t3updated = false;
-    t4updated = false;
-    t5updated = false;
-    t6updated = false;
-
-    // The timestamps themselves, not only the flags: setT1 works out
-    // whether the previous pair is usable from t1last and t2last, so
-    // leaving them behind would have the first exchange after the gap
-    // measured against timestamps taken before it.
-    t1 = -1;
-    t1last = -1;
-    t2 = -1;
-    t2last = -1;
-    t2new = -1;
-    t1lastvalid = false;
-    t2lastvalid = false;
+    // The timestamps with the flags: leaving them behind would have the first
+    // exchange after the gap measured against timestamps taken before it.
+    syncExchange = SyncExchange();
+    // Peer to peer the exchange is with the neighbour, whom the master's
+    // silence does not concern.
+    if (!p2p)
+    {
+        delayExchange = DelayExchange();
+    }
 }
 
 // The interval the requests go out at: the one the master asks for end to
