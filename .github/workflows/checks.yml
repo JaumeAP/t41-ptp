@@ -1,0 +1,44 @@
+# The checks that need no board: the host tests, and this library against ptp4l.
+#
+# The board build stays out. It wants PlatformIO and hundreds of megabytes of a
+# Teensy toolchain; `scripts/gate.sh --board` runs it on a machine that has them.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # v4.3.1. The submodule, libraries/Time, is for the board only.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Host tests
+        run: make -C test EXTRA_CXXFLAGS=-Werror
+
+  ptp4l:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # v4.3.1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      # The distribution's package, run as the separate program it is.
+      - name: linuxptp
+        run: sudo apt-get update && sudo apt-get install -y linuxptp
+
+      # Every scenario, and each again with the library broken, which has to
+      # fail. Root is for the network namespaces.
+      - name: Interoperability with ptp4l
+        run: sudo python3 test/interop/run.py --broken
