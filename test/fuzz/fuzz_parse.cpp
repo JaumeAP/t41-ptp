@@ -24,6 +24,7 @@
 
 #include "ptp/ptp-base.h"
 #include "ptp_messages.h"
+#include "stubs/stub_state.h"
 
 namespace {
 
@@ -61,15 +62,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     };
 
     for (const auto &role : roles) {
+        ptptest::state().reset();
         FuzzPTP ptp(role.master, role.slave, role.p2p);
-        timespec ts;
+        // On the air: a port that has not begun is neither master nor slave,
+        // and nothing but its Announce parser was ever reached.
+        beginOnAir(ptp);
         // A receive time that is not zero, so arithmetic against it is the
         // arithmetic the real path does.
-        nanoTimeToTimespec((NanoTime)1234567890 * NS_PER_S + 42, ts);
+        const NanoTime now = (NanoTime)1234567890 * NS_PER_S + 42;
+        timespec ts;
+        nanoTimeToTimespec(now, ts);
+        // Half an exchange first: a Sync waiting for its Follow_Up, and a
+        // request of ours, sequence 0, waiting for its answer.
+        setTxTimestamp(now + 1000000);
+        const std::vector<uint8_t> sync = makeSync(0);
+        const std::vector<uint8_t> followUp = makeFollowUp(0, now - 10000);
+        ptp.parsePTPMessage(sync.data(), (int)sync.size(), ts);
+        ptp.parsePTPMessage(followUp.data(), (int)followUp.size(), ts);
+        ptp.update();
+        ptp.parsePTPMessage(sync.data(), (int)sync.size(), ts);
+
         ptp.parsePTPMessage(data, (int)size, ts);
+        ptp.update();
         // Twice: the second message meets the state the first one left, which
         // is where a parser that trusts its own bookkeeping goes wrong.
         ptp.parsePTPMessage(data, (int)size, ts);
+        ptp.update();
     }
     return 0;
 }
@@ -96,10 +114,22 @@ std::vector<std::vector<uint8_t>> seedCorpus()
     seeds.push_back(makeAnnounce(1, identity, 128));
     seeds.push_back(makeSync(1));
     seeds.push_back(makeOneStepSync(1, 1000));
-    seeds.push_back(makeFollowUp(1, 1000));
-    seeds.push_back(makeResponse(9, 1, 2000));
-    seeds.push_back(makeResponse(3, 1, 2000));
-    seeds.push_back(makePdelayRespFollowUp(1, 3000));
+    // Sequence 0, which is what the port is waiting for.
+    seeds.push_back(makeFollowUp(0, 1000));
+    seeds.push_back(makeResponse(9, 0, 2000));
+    seeds.push_back(makeResponse(3, 0, 2000));
+    seeds.push_back(makePdelayRespFollowUp(0, 3000));
+    // And at the edges of what a timestamp and a correctionField hold.
+    for (const uint8_t type : {uint8_t{9}, uint8_t{3}, uint8_t{10}}) {
+        std::vector<uint8_t> edge = makeResponse(type, 0, 0);
+        for (size_t i = 34; i < 40; ++i) {
+            edge[i] = 0xff;
+        }
+        edge[8] = 0x80;
+        seeds.push_back(edge);
+        edge[8] = 0x7f;
+        seeds.push_back(edge);
+    }
     seeds.push_back(makeDelayRequest(1, identity));
     seeds.push_back(makePeerDelayRequest(1, identity));
     seeds.push_back(std::vector<uint8_t>(34, 0));

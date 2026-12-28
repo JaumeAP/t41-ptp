@@ -110,7 +110,8 @@ ITER ?= 200000
 FUZZ_TIME ?= 60
 
 fuzz:
-	$(CXX) $(FUZZ_FLAGS) -fsanitize=address,undefined $(FUZZ_SRC) -o t41-ptp-fuzz
+	$(CXX) $(FUZZ_FLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	  $(FUZZ_SRC) -o t41-ptp-fuzz
 	./t41-ptp-fuzz $(ITER)
 	@rm -f t41-ptp-fuzz
 
@@ -128,7 +129,12 @@ fuzz-libfuzzer:
 # to look at when deciding what to test next, and a threshold nobody chose is a
 # number people learn to ignore.
 GCOV ?= $(if $(shell command -v xcrun),xcrun llvm-cov gcov,gcov)
-coverage: $(DRIVER_OBJ)
+#
+# The driver is built afresh: objects left by a sanitizer build do not link here,
+# and any left here would not say what they were built with.
+coverage:
+	@rm -f $(DRIVER_OBJ)
+	@$(MAKE) $(DRIVER_OBJ) EXTRA_CXXFLAGS=
 	@rm -rf coverage && mkdir -p coverage
 	$(CXX) $(CXXFLAGS) --coverage -o t41-ptp-coverage $(SRC) $(DRIVER_OBJ)
 	./t41-ptp-coverage > /dev/null
