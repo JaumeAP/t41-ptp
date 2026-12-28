@@ -77,27 +77,32 @@ void PTPBase::setMasterIdentity(const uint8_t *identity)
         pinnedMasterIdentity[i] = identity[i];
     }
     masterIdentityPinned = true;
-    masterSelected = false;
-    // The choice is gone, so the state that came out of it is too.
-    // Dropping masterSelected on its own left the port where the last
-    // comparison had put it: a master-only port that had stood aside
-    // stayed Passive, and nothing brings a Passive port back without a
-    // selected master to release -- so it never announced again, and the
-    // pinned master it was waiting for was the only thing that could
-    // ever have freed it.
-    updatePortState();
+    // The choice is gone, so the state that came out of it is too, and what
+    // was measured against that master. Dropping masterSelected on its own
+    // left the port where the last comparison had put it: a master-only port
+    // that had stood aside stayed Passive, and nothing brings a Passive port
+    // back without a selected master to release -- so it never announced
+    // again, and the pinned master it was waiting for was the only thing that
+    // could ever have freed it.
+    foreignMasters.clear();
+    followBestMaster();
 }
 
 void PTPBase::clearMasterIdentity()
 {
     masterIdentityPinned = false;
-    masterSelected = false;
-    updatePortState();
+    foreignMasters.clear();
+    followBestMaster();
 }
 
 void PTPBase::setBmcaEnabled(bool val)
 {
     bmcaEnabled = val;
+    if (!bmcaEnabled)
+    {
+        // Nothing to listen for: whatever is heard, this port sends.
+        listening = false;
+    }
     updatePortState();
 }
 

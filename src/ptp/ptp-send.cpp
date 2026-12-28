@@ -309,6 +309,10 @@ bool PTPBase::delayRequestMessage()
     delayResponseSeen = false;
     requestT1 = t1;
     requestT2 = t2;
+    for (int i = 0; i < 10; i++)
+    {
+        requestMasterIdentity[i] = syncSourceIdentity[i];
+    }
     delayRequestSequenceID++;
 
     // T3 is collected from update(), not waited for here. See

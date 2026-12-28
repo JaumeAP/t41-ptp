@@ -58,6 +58,15 @@ void setTxTimestamp(NanoTime t);
 // up too early leaves sitting in the register.
 void postTxTimestamp(NanoTime t);
 
+// begin(), and past the first listening of a port that may be master: turning
+// the comparison off ends it.
+inline void beginOnAir(PTPBase &ptp)
+{
+    ptp.begin();
+    ptp.setBmcaEnabled(false);
+    ptp.setBmcaEnabled(true);
+}
+
 // Free helpers with external linkage in ptp-base.cpp.
 NanoTime timespecToNanoTime(const timespec &tm);
 NanoTime bufferToNanoTime(const uint8_t *buf);

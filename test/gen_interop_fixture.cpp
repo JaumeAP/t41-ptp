@@ -94,7 +94,7 @@ int main() {
     stub.hardwareTime = timespec{1, 0};
 
     CapturingMaster master;
-    master.begin();
+    beginOnAir(master);
 
     // One Announce, then two Sync/Follow_Up pairs: the Follow_Up of a Sync
     // goes out when the transmit timestamp the hardware owes it arrives,

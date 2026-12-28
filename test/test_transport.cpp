@@ -60,7 +60,7 @@ static void testL2MasterAnswersDelayRequest()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     const NanoTime recv = 2000000000LL;
@@ -112,7 +112,7 @@ static void testL2AcceptsVlanTaggedFrames()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     const NanoTime recv = 2000000000LL;
@@ -134,7 +134,7 @@ static void testL2EndReleasesTheMulticastAddresses()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     CHECK_EQ(ptptest::state().macFilters.size(), 2);
     if (ptptest::state().macFilters.size() == 2)
@@ -163,7 +163,7 @@ static void testL2IgnoresOtherEtherTypes()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     pushFrame(makeFrame(makeDelayRequest(7, requester), 0x0800), 2000000000LL);
@@ -176,7 +176,7 @@ static void testL2DropsShortFrames()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // 59 bytes: one below the minimum the library accepts.
     std::vector<uint8_t> frame = makeFrame(std::vector<uint8_t>(44, 0), 0x88f7);
@@ -193,7 +193,7 @@ static void testL2DropsOversizedFrames()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Larger than the buffer the library reads into: it must bail out
     // before reading, not read into a stack buffer sized by the sender.
@@ -210,7 +210,7 @@ static void testL2PadsToMinimumPayload()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     setTxTimestamp(3000000000LL);
     ptp.syncMessage();
@@ -235,7 +235,7 @@ static void testL2CountsTransmitFailures()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptptest::state().endFrameResult = false;
     ptp.announceMessage();
@@ -277,7 +277,7 @@ static void testL3BindsTheStandardEndpoints()
     ptptest::state().reset();
     {
         l3PTP ptp(false, true, false);
-        ptp.begin();
+        beginOnAir(ptp);
         const std::vector<std::string> &bound = ptptest::state().udpBound;
         CHECK_EQ(bound.size(), 2);
         if (bound.size() == 2)
@@ -290,7 +290,7 @@ static void testL3BindsTheStandardEndpoints()
     ptptest::state().reset();
     {
         l3PTP ptp(false, true, true);
-        ptp.begin();
+        beginOnAir(ptp);
         const std::vector<std::string> &bound = ptptest::state().udpBound;
         CHECK_EQ(bound.size(), 4);
         if (bound.size() == 4)
@@ -319,7 +319,7 @@ static void testL3EndClosesTheSockets()
 {
     ptptest::state().reset();
     l3PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptptest::state().udpBound.size(), 4);
 
     ptp.end();
@@ -337,7 +337,7 @@ static void testL3EndClosesTheSockets()
     CHECK_EQ(ptptest::state().udpReadLens.size(), 0);
 
     // Brought back up, it binds the same four endpoints again.
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptptest::state().udpBound.size(), 8);
 }
 
@@ -345,7 +345,7 @@ static void testL3SetsTheMulticastTTL()
 {
     ptptest::state().reset();
     l3PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // All four sockets, opened with a TTL of one: PTP multicast has no
     // business leaving the segment, and lwIP would have sent it with 255.
@@ -384,7 +384,7 @@ static void testL3SetsTheDscp()
     CHECK_EQ(ptp.getDscp(), 0);
 
     ptp.setDscp(46);   // EF
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptptest::state().udpDscps.size(), 4);
     for (size_t i = 0; i < ptptest::state().udpDscps.size(); i++)
     {
@@ -412,7 +412,7 @@ static void testL3SlaveCycle()
 {
     ptptest::state().reset();
     l3PTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -443,7 +443,7 @@ static void testL3ReadsAtMostTheParsedLength()
 {
     ptptest::state().reset();
     l3PTP ptp(false, true, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // A Sync padded out with trailing bytes the library has no interest
     // in. It must read a bounded amount and still parse the message.
@@ -468,7 +468,7 @@ static void testL3MasterUsesEventAndGeneralPorts()
 {
     ptptest::state().reset();
     l3PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     setTxTimestamp(3000000000LL);
     ptp.syncMessage();
@@ -492,7 +492,7 @@ static void testL3CountsTransmitFailures()
 {
     ptptest::state().reset();
     l3PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     ptptest::state().udpSendResult = false;
     ptp.announceMessage();
@@ -510,7 +510,7 @@ static void testL3PeerDelayCycle()
 {
     ptptest::state().reset();
     l3PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -565,7 +565,7 @@ static void testL2TakesSeveralFramesPerUpdate()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     for (int i = 0; i < 3; i++)
@@ -590,7 +590,7 @@ static void testL3TakesSeveralDatagramsPerUpdate()
 {
     ptptest::state().reset();
     l3PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     for (int i = 0; i < 3; i++)
@@ -617,7 +617,7 @@ static void testL3PeerDelayAnswerGoesToThePeerGroup()
 {
     ptptest::state().reset();
     l3PTP ptp(true, false, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     const NanoTime recv = 2000000000LL;
@@ -658,7 +658,7 @@ static void testL3CountsBindFailures()
     ptptest::state().udpBindResult = false;
 
     l3PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // Four groups, none of them joined: a port that hears nothing now
     // says so.
@@ -669,7 +669,7 @@ static void testL2CountsShortWrites()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     // The frame buffer refuses everything past the first ten bytes.
     ptptest::state().frameWriteLimit = 10;
@@ -696,7 +696,7 @@ static void testL2NonPeerMessagesUseTheNonPeerAddress()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     setTxTimestamp(3000000000LL);
     ptp.syncMessage();
@@ -719,7 +719,7 @@ static void testL2PeerDelayMessagesKeepThePeerAddress()
 {
     ptptest::state().reset();
     l2PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     pushFrame(makeFrame(makePeerDelayRequest(4, requester), 0x88f7), 2000000000LL);
@@ -745,7 +745,7 @@ static void testL2GptpKeepsEverythingOnThePeerAddress()
     ptptest::state().reset();
     l2PTP ptp(true, false, true);
     ptp.applyProfile(PTPBase::ProfileSettings{0, 1, -3, 0, 0});  // 802.1AS
-    ptp.begin();
+    beginOnAir(ptp);
 
     setTxTimestamp(3000000000LL);
     ptp.syncMessage();
@@ -767,7 +767,7 @@ static void testL2FiltersAreHandedBackWhenTheObjectGoes()
     ptptest::state().reset();
     {
         l2PTP ptp(true, false, false);
-        ptp.begin();
+        beginOnAir(ptp);
         CHECK_EQ(ptptest::state().macFilters.size(), 2);
     }
 
@@ -797,7 +797,7 @@ static void testBindFailuresAreCountedSinceBoot()
     ptptest::state().udpBindResult = false;
 
     l3PTP ptp(false, true, true);
-    ptp.begin();
+    beginOnAir(ptp);
     CHECK_EQ(ptp.getBindFailureCount(), 4);
 
     // reset() drops the measurement and the state around it, not the
@@ -817,7 +817,7 @@ static void testL2ReadsOnlyWhatTheParserNeeds()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     std::vector<uint8_t> frame = makeFrame(makeDelayRequest(4, requester), 0x88f7);
@@ -839,7 +839,7 @@ static void testL2ReadsTheInterfaceMacOnce()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const int afterBegin = ptptest::state().macAddressReads;
     setTxTimestamp(3000000000LL);
@@ -867,7 +867,7 @@ static void testL2IgnoresFramesNotAddressedToPtp()
 {
     ptptest::state().reset();
     l2PTP ptp(true, false, false);
-    ptp.begin();
+    beginOnAir(ptp);
 
     const uint8_t requester[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x00, 0x01};
     std::vector<uint8_t> frame = makeFrame(makeDelayRequest(7, requester), 0x88f7);

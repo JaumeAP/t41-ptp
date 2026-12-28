@@ -18,6 +18,20 @@
 #include "ptp-base.h"
 #include "ptp-internal.h"
 
+// Whether the message came from this port: the whole sourcePortIdentity,
+// clock and port number both.
+static bool sentBy(const uint8_t *buf, const uint8_t *portIdentity)
+{
+    for (int i = 0; i < 10; i++)
+    {
+        if (buf[20 + i] != portIdentity[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv_ts)
 {
     // Nothing is read before the common header is known to be there.
@@ -37,6 +51,14 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
     const uint8_t domainNumer = buf[4];
     // Another domain's traffic is not ours to act on, whatever it says.
     if (domainNumer != domainNumber)
+    {
+        return;
+    }
+    // Our own message, heard back over a segment that loops multicast. A port
+    // that is master and slave at once must not choose itself (IEEE 1588-2008
+    // §9.3.2.5), and only the Announce used to be looked at: a peer-delay port
+    // answered its own Pdelay_Req and measured the link to itself.
+    if (fromOurselves(buf))
     {
         return;
     }
@@ -142,23 +164,6 @@ void PTPBase::parsePTPMessage(const uint8_t *buf, int size, const timespec &recv
 // followed. The order of that comparison is isBetterMaster's, in ptp-bmca.h.
 void PTPBase::parseAnnounceMessage(const uint8_t *buf)
 {
-    // Our own Announce, heard back: a port that is master and slave at
-    // once, or a segment that loops multicast, would otherwise choose
-    // itself as its own reference.
-    bool ownAnnounce = true;
-    for (int i = 0; i < 8; i++)
-    {
-        if (buf[20 + i] != clockID[i])
-        {
-            ownAnnounce = false;
-            break;
-        }
-    }
-    if (ownAnnounce)
-    {
-        return;
-    }
-
     // A pinned identity is the only one worth listening to.
     if (masterIdentityPinned)
     {
@@ -171,29 +176,9 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
         }
     }
 
-    // Named for the message it came out of, not for the member: this->stepsRemoved
-    // is what THIS clock announces, and the two were one word apart.
-    const uint16_t announcedStepsRemoved = (uint16_t)((buf[61] << 8) | buf[62]);
-    if (announcedStepsRemoved >= MAX_STEPS_REMOVED)
-    {
-        // Further away than 1588 allows a port to follow, and what a
-        // message that has gone round a loop ends up carrying.
-        //
-        // Refused before announceHeard is set, not after. A port whose
-        // master sends Sync and no Announce follows it because no
-        // Announce has ever been heard; setting the flag on the way to
-        // refusing the message ended that for good, since
-        // fromSelectedMaster() then wanted a chosen master and this
-        // Announce had not chosen one. The next Sync of the master it was
-        // following was refused, and nothing but a valid Announce could
-        // ever bring the port back -- from one message that any device on
-        // an unauthenticated multicast group can send, or that a segment
-        // which loops multicast produces on its own.
-        return;
-    }
-
-    announceHeard = true;
-
+    // Recorded whatever it says, and not chosen when it is 255 steps away or
+    // has been heard once only. A master that announces itself out of reach
+    // used to be followed at its old dataset until the receipt timeout.
     MasterDataset candidate;
     candidate.priority1 = buf[47];
     candidate.clockClass = buf[48];
@@ -204,55 +189,60 @@ void PTPBase::parseAnnounceMessage(const uint8_t *buf)
     {
         candidate.grandmasterIdentity[i] = buf[53 + i];
     }
-    candidate.stepsRemoved = announcedStepsRemoved;
+    candidate.stepsRemoved = (uint16_t)((buf[61] << 8) | buf[62]);
     for (int i = 0; i < 10; i++)
     {
         candidate.portIdentity[i] = buf[20 + i];
     }
 
-    const bool fromCurrent = masterSelected && sameSource(candidate, selectedMaster);
-    if (!masterSelected || fromCurrent || isBetterMaster(candidate, selectedMaster))
-    {
-        // A master may change its own dataset -- a grandmaster that loses
-        // its reference downgrades its clockClass -- so the one being
-        // followed is taken as it now says it is, even when that makes it
-        // worse. The next Announce from anyone else settles the choice.
-        selectedMaster = candidate;
-        masterSelected = true;
-    }
-
-    updatePortState();
-
-    if (fromCurrent || sameSource(candidate, selectedMaster))
-    {
-        const int8_t announced = (int8_t)buf[33];
-        if (announced >= MIN_LOG_INTERVAL && announced <= MAX_LOG_INTERVAL)
-        {
-            logAnnounceIntervalFromMaster = announced;
-        }
-        lastAnnounceMillis = millis();
-    }
+    // Each master is timed by the interval it announces itself. One that names
+    // none a port can obey is timed by our own, which a domain has in common
+    // (IEEE 1588-2008 §7.7.2.2); it used to inherit that of the master before.
+    const int8_t announced = (int8_t)buf[33];
+    const bool usable = announced >= MIN_LOG_INTERVAL && announced <= MAX_LOG_INTERVAL;
+    const unsigned long interval = logIntervalToMillis(usable ? announced : logAnnounceInterval);
+    foreignMasters.record(candidate, static_cast<uint32_t>(millis()),
+                          static_cast<uint32_t>(interval));
+    followBestMaster();
 }
 
-// Whether a message came from the port this clock is following. Anything
-// is accepted until an Announce has been heard: a master that sends none
-// is still a master, and this is where the library stood before.
-bool PTPBase::fromSelectedMaster(const uint8_t *buf) const
+// Whether this clock sent the message itself.
+bool PTPBase::fromOurselves(const uint8_t *buf) const
 {
-    if (!masterSelected)
+    for (int i = 0; i < 8; i++)
     {
-        // Once an Announce has been heard on this port, a master is
-        // chosen or nothing is followed. Before that, anything goes.
-        return !announceHeard;
-    }
-    for (int i = 0; i < 10; i++)
-    {
-        if (buf[20 + i] != selectedMaster.portIdentity[i])
+        if (buf[20 + i] != clockID[i])
         {
             return false;
         }
     }
     return true;
+}
+
+// Whether a message came from the port this clock is following. Anything
+// is accepted until a master has been chosen: a master that sends no Announce
+// is still a master, and this is where the library stood before.
+bool PTPBase::fromSelectedMaster(const uint8_t *buf) const
+{
+    if (!masterSelected)
+    {
+        // A pinned identity is the only one followed, with an Announce or
+        // without: until the first one arrived, any Sync was.
+        if (masterIdentityPinned)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                if (buf[20 + i] != pinnedMasterIdentity[i])
+                {
+                    return false;
+                }
+            }
+        }
+        // Once a master has been chosen on this port, one is chosen or
+        // nothing is followed. Before that, anything goes.
+        return !announceHeard;
+    }
+    return sentBy(buf, selectedMaster.portIdentity);
 }
 
 void PTPBase::setT2(NanoTime ts){
@@ -275,6 +265,10 @@ void PTPBase::parseSyncMessage(const uint8_t *buf, const timespec &recv_ts)
     // every 65536 messages. Both were dropped before.
     setT2(timespecToNanoTime(recv_ts));
     syncSequenceID = sequenceID;
+    for (int i = 0; i < 10; i++)
+    {
+        syncSourceIdentity[i] = buf[20 + i];
+    }
 
     // The master is talking, and this is the rate it says it talks at.
     const int8_t announced = (int8_t)buf[33];
@@ -324,8 +318,9 @@ void PTPBase::parseFollowUpMessage(const uint8_t *buf)
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
     // syncCycleActive keeps a repeated Follow_Up from arming a second
     // Delay_Req for a Sync that has already been answered, and keeps a
-    // Follow_Up to a one-step Sync out.
-    if(syncCycleActive && sequenceID == syncSequenceID)
+    // Follow_Up to a one-step Sync out. The port is compared as well as the
+    // sequence ID: see syncSourceIdentity.
+    if(syncCycleActive && sequenceID == syncSequenceID && sentBy(buf, syncSourceIdentity))
     {
         syncCycleActive = false;
         syncPairMatched = true;
@@ -364,7 +359,12 @@ bool PTPBase::requestingPortIdentityMatches(const uint8_t *buf) const
 void PTPBase::parseDelayResponseMessage(const uint8_t *buf, const timespec &recv_ts)
 {
     const uint16_t sequenceID = static_cast<uint16_t>((buf[30] << 8) | buf[31]);
-    const bool answersOurRequest = requestOutstanding && sequenceID == outstandingRequestSequenceID;
+    // End to end, from the port whose Sync the request is measured against:
+    // every master on the segment hears a multicast Delay_Req, and with none
+    // chosen the answer of any of them was taken.
+    const bool answersOurRequest = requestOutstanding &&
+                                   sequenceID == outstandingRequestSequenceID &&
+                                   (p2p || sentBy(buf, requestMasterIdentity));
     if (answersOurRequest && requestingPortIdentityMatches(buf))
     {
         // One answer per request: a duplicate no longer overwrites T4.
@@ -408,16 +408,7 @@ void PTPBase::parseDelayResponseFollowUpMessage(const uint8_t *buf)
     const bool followsOurResponse = delayResponseSeen && sequenceID == outstandingRequestSequenceID;
     // From the peer that sent the Pdelay_Resp, and not merely from
     // somebody who saw it go by. See peerResponderIdentity.
-    bool fromTheSameResponder = true;
-    for (int i = 0; i < 10; i++)
-    {
-        if (buf[20 + i] != peerResponderIdentity[i])
-        {
-            fromTheSameResponder = false;
-            break;
-        }
-    }
-    if (followsOurResponse && fromTheSameResponder && requestingPortIdentityMatches(buf))
+    if (followsOurResponse && sentBy(buf, peerResponderIdentity) && requestingPortIdentityMatches(buf))
     {
         delayResponseSeen = false;
         // Added, not subtracted, and for the same reason T1 adds the

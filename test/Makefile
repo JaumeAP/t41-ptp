@@ -146,7 +146,8 @@ coverage: $(DRIVER_OBJ)
 
 HDR = stubs/Arduino.h stubs/QNEthernet.h stubs/TimeLib.h stubs/stub_state.h \
       ptp_messages.h test_harness.h driver/lwip_t41_host.h $(QNE)/internal/ieee1588_seconds.h \
-      ../src/ptp/ptp-base.h ../src/ptp/ptp-servo.h ../src/ptp/l2ptp.h ../src/ptp/l3ptp.h
+      ../src/ptp/ptp-base.h ../src/ptp/ptp-bmca.h ../src/ptp/ptp-foreign-masters.h \
+      ../src/ptp/ptp-servo.h ../src/ptp/l2ptp.h ../src/ptp/l3ptp.h
 
 $(BIN): $(SRC) $(HDR) $(DRIVER_OBJ)
 	$(CXX) $(CXXFLAGS) $(EXTRA_CXXFLAGS) -o $@ $(SRC) $(DRIVER_OBJ)

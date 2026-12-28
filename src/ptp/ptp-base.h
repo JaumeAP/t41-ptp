@@ -8,6 +8,7 @@
 // dataset comparison of 1588 §9.3, on its own so that the AES67 macOS
 // driver's core can include it without the board coming with it.
 #include "ptp-bmca.h"
+#include "ptp-foreign-masters.h"
 
 // How much this library says on the serial port: 0 silent, 1 the normal
 // messages, 2 and above the detail of every message.
@@ -91,6 +92,23 @@ constexpr int PTP_ANNOUNCE_LEN = 64;        // Announce
 // 854775807 ns of headroom and the field carries up to 999999999, so
 // the clamp handed the addition an overflow instead of preventing one.
 constexpr NanoTime MAX_SAFE_SECONDS = 9223372035;
+
+// The first seconds value a message is not measured with, 2^33, which is the
+// year 2242.
+//
+// A NanoTime cannot hold the 48 bits of the field, and a time clamped to the
+// edge is not the time that was sent: a Delay_Resp carrying one was taken as a
+// path delay of 146 years, and the differences between such a time and a real
+// one no longer fit in 64 bits. Below this, a timestamp, its corrections and
+// every difference taken from them do.
+constexpr NanoTime MAX_USABLE_SECONDS = NanoTime{1} << 33;
+
+// The longest path delay that is believed, one second.
+//
+// A clock set in the middle of an exchange puts half the step into the delay.
+// The filter keeps the smallest sample, which hides that as long as there is a
+// good one; the first exchange has none before it.
+constexpr NanoTime MAX_PATH_DELAY_NS = NS_PER_S;
 
 // Addition that stops at the edges of the type instead of wrapping.
 //
@@ -195,8 +213,10 @@ constexpr unsigned long DELAY_REQUEST_TIMEOUT_MS = 10;
 
 // How many Announce intervals may pass before the master that was chosen
 // counts as gone and the choice is made again.
+//
+// Also how many of its own intervals a port that may be master listens for
+// after begin() before it takes the segment (IEEE 1588-2008 §9.2.6.11).
 constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
-
 
 // Where this port stands, in the terms 1588 uses.
 //
@@ -207,7 +227,8 @@ constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
 enum class PortState
 {
     Initializing,  // begin() has not run
-    Listening,     // an Announce has been heard but no master chosen yet
+    Listening,     // no master chosen: a slave waits for one, and a port that
+                   // may be master looks first whether there is a better one
     Master,        // this port is the one sending Sync and Announce
     Passive,       // a better master is on the segment; this port is quiet
     Slave          // following the master that was chosen
@@ -311,7 +332,8 @@ public:
     // On by default, which is what 1588 asks for: a master that hears a
     // better one stops sending and becomes Passive. Turning it off keeps
     // a configured master sending whatever else is on the segment, which
-    // is what this library did before the state machine existed.
+    // is what this library did before the state machine existed. It also
+    // sends from begin() on, without listening first.
     //
     // A port configured master AND slave has no comparison to decide
     // from once this is off, so the configured roles decide instead: it
@@ -320,7 +342,9 @@ public:
     void setBmcaEnabled(bool val);
     bool getBmcaEnabled() const { return bmcaEnabled; }
 
-    // Whether an Announce has been heard and a master chosen.
+    // Whether a master has been chosen: the best of those whose Announce has
+    // been heard twice within four of their intervals (IEEE 1588-2008
+    // §9.3.2.5), as long as it goes on announcing.
     //
     // Announce was sent but never received: nothing parsed message type
     // 11, so there was no dataset to compare, no best master to choose
@@ -328,7 +352,7 @@ public:
     // both drove this clock, one exchange each, and any device at all
     // could pretend to be one.
     //
-    // Until the first Announce arrives, a Sync from anywhere is still
+    // Until the first master is chosen, a Sync from anywhere is still
     // followed: a setup whose master sends no Announce keeps working.
     bool hasSelectedMaster() const { return masterSelected; }
     const MasterDataset &getSelectedMaster() const { return selectedMaster; }
@@ -492,6 +516,10 @@ protected:
     virtual void sendPTPMessage(const uint8_t *buf, int size, bool generalMessage,
                                 bool peerAddress)=0;
     
+    // `size` is the length of the datagram as it arrived. A transport that
+    // reads less of a long one still passes the whole length: messageLength
+    // is checked against it. Nothing past octet PTP_ANNOUNCE_LEN is read, so
+    // `buf` has to hold the first PTP_ANNOUNCE_LEN octets, or all of them.
     void parsePTPMessage(const uint8_t *buf, int size, const timespec &recv_ts);
 
 public:
@@ -534,7 +562,10 @@ private:
     // and so whether the Sync is allowed anywhere near it.
     bool externalReferenceLive() const;
 
+    bool fromOurselves(const uint8_t *buf) const;
     void parseAnnounceMessage(const uint8_t *buf);
+    void followBestMaster();
+    void forgetParent();
     MasterDataset ownDataset() const;
     void updatePortState();
 
@@ -597,6 +628,7 @@ private:
     void updateDelay();
     void resetServo();
     void adjustFrequency(double nsps);
+    void stepClock(NanoTime step);
     bool recordDelaySample(NanoTime delay);
     NanoTime filteredDelay() const;
     static unsigned long logIntervalToMillis(int8_t logInterval);
@@ -690,6 +722,21 @@ private:
     // them by the responder's own identity, which is what this holds.
     uint8_t peerResponderIdentity[10] = {0};
 
+    // The port the Sync now waiting for its Follow_Up came from, and the
+    // correctionField it carried.
+    //
+    // With no master chosen a Sync is taken from anybody, and its Follow_Up
+    // was matched by the sequence ID alone: T1 of one master went with T2 of
+    // another's Sync. The two are one message in two halves, from one port
+    // (IEEE 1588-2008 §7.3.7 and §9.5.4). The correction of the first half
+    // was read by nobody (§11.2 takes both off).
+    uint8_t syncSourceIdentity[10] = {0};
+    NanoTime syncCorrection = 0;
+
+    // The port whose Sync the request in flight is measured against, and so
+    // the only one whose Delay_Resp completes it.
+    uint8_t requestMasterIdentity[10] = {0};
+
     // The rate the master asks for its Delay_Req messages at, taken from
     // the logMessageInterval of the Delay_Resp, and when the next one is
     // due.
@@ -706,10 +753,21 @@ private:
     PortState portState = PortState::Initializing;
     bool bmcaEnabled = true;
 
+    t41ptp::ForeignMasterTable foreignMasters;
     MasterDataset selectedMaster;
     bool masterSelected = false;
 
-    // Whether any Announce has ever been heard on this port.
+    // Whether a port that may be master is still in its first listening, and
+    // since when.
+    //
+    // It used to be Master as soon as begin() returned, and drove whoever was
+    // on the segment until the Announce of a better clock arrived. IEEE
+    // 1588-2008 §9.2.5 has it listen until a master is chosen or the Announce
+    // receipt timeout runs out.
+    bool listening = false;
+    unsigned long listeningSinceMillis = 0;
+
+    // Whether a master has ever been chosen on this port.
     //
     // Before the first one, a Sync from anywhere is followed: a master
     // that sends no Announce is still a master. After it, the choice is
@@ -721,8 +779,6 @@ private:
     // An identity the caller has pinned, if any.
     bool masterIdentityPinned = false;
     uint8_t pinnedMasterIdentity[8] = {0};
-    int8_t logAnnounceIntervalFromMaster = 0;
-    unsigned long lastAnnounceMillis = 0;
 
     int8_t logSyncIntervalFromMaster = 0;
     unsigned long lastSyncMillis = 0;
@@ -732,6 +788,9 @@ private:
     NanoTime t2 = -1;
     NanoTime t2last = -1;
     NanoTime t2new = -1;
+    // T2 as the timer reads it now: moved by a step of the clock and not by
+    // the fine correction t2 carries for the servo, which has not happened yet.
+    NanoTime t2read = -1;
     NanoTime t3 = -1;
     NanoTime t4 = -1;
     NanoTime t5 = -1;

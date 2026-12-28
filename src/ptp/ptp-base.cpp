@@ -350,22 +350,85 @@ void PTPBase::serviceAnnounceTimeout()
     // The chosen master stops being the chosen master when it stops
     // saying who it is, so another one can take over -- including this
     // port itself, if it stood aside for it.
-    if (masterSelected)
+    foreignMasters.dropOld(static_cast<uint32_t>(millis()));
+    followBestMaster();
+
+    // Nobody better in all the time a master may be silent.
+    if (listening && (millis() - listeningSinceMillis) >
+                         logIntervalToMillis(logAnnounceInterval) * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS)
     {
-        const unsigned long announceInterval =
-            logIntervalToMillis(logAnnounceIntervalFromMaster);
-        if ((millis() - lastAnnounceMillis) >
-            announceInterval * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS)
+        listening = false;
+        updatePortState();
+    }
+}
+
+// Follows the best of the masters heard, or none when there is none.
+void PTPBase::followBestMaster()
+{
+    const MasterDataset *best = foreignMasters.best(static_cast<uint32_t>(millis()));
+    if (best == nullptr && !masterSelected)
+    {
+        return;
+    }
+
+    // Another grandmaster behind the same port counts as another master: the
+    // time it relays is another one from then on.
+    const bool sameOne = best != nullptr && masterSelected && sameSource(*best, selectedMaster) &&
+                         sameGrandmaster(*best, selectedMaster);
+    if (!sameOne)
+    {
+        // The first choice may be the clock whose Sync was being followed
+        // already, and then nothing has changed.
+        bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid;
+        for (int i = 0; i < 10 && alreadyFollowed; i++)
         {
-            // announceHeard stays set, so nothing is followed until an
-            // Announce chooses a master again.
-            masterSelected = false;
-            updatePortState();
-            if (logging)
-            {
-                Serial.println("No Announce received, master released");
-            }
+            alreadyFollowed = best->portIdentity[i] == syncSourceIdentity[i];
         }
+        if (!alreadyFollowed)
+        {
+            forgetParent();
+        }
+        if (logging)
+        {
+            Serial.println(best != nullptr ? "Another master chosen"
+                                           : "No Announce received, master released");
+        }
+    }
+
+    masterSelected = best != nullptr;
+    if (best != nullptr)
+    {
+        // Its newest Announce, better or worse than the one before: a
+        // grandmaster that loses its reference downgrades its clockClass.
+        selectedMaster = *best;
+        // Stays set when the master is lost, so that nothing is followed
+        // until another one is chosen.
+        announceHeard = true;
+        listening = false;
+    }
+    updatePortState();
+}
+
+// Drops what was measured against one master before another is followed.
+//
+// None of it used to go. The first pair of the new master was measured against
+// the last of the old one, and the difference between the two clocks went into
+// the frequency term as drift; the delay window kept the path to the old one;
+// and the next Delay_Req waited out the interval the old one had asked for,
+// four minutes at the longest. The rate the clock runs at stays: it belongs to
+// the crystal.
+void PTPBase::forgetParent()
+{
+    syncReceiptLost();
+    logSyncIntervalFromMaster = 0;
+    logMinDelayReqInterval = 0;
+    // Peer to peer the delay is that of the link, whichever master is behind.
+    if (!p2p)
+    {
+        delayValid = false;
+        delaySampleCount = 0;
+        delaySampleIndex = 0;
+        nextDelayRequestMillis = millis();
     }
 }
 
@@ -381,6 +444,10 @@ void PTPBase::serviceSyncReceipt()
         (millis() - lastSyncMillis) > syncReceiptTimeoutMillis())
     {
         syncReceiptLost();
+        if (logging)
+        {
+            Serial.println("No Sync received, lock lost");
+        }
     }
 }
 
@@ -469,14 +536,17 @@ void PTPBase::reset()
     delayResponseSeen = false;
     logMinDelayReqInterval = 0;
     nextDelayRequestMillis = millis();
+    foreignMasters.clear();
     masterSelected = false;
     announceHeard = false;
     selectedMaster = MasterDataset();
+    // Whoever was on the segment has been forgotten, so this port listens
+    // before it takes it.
+    listening = bmcaEnabled;
+    listeningSinceMillis = millis();
     requestT1 = -1;
     requestT2 = -1;
     delayValid = false;
-    logAnnounceIntervalFromMaster = 0;
-    lastAnnounceMillis = millis();
     logSyncIntervalFromMaster = 0;
     lastSyncMillis = millis();
     syncReceiptValid = false;
@@ -532,14 +602,33 @@ void PTPBase::updatePortState()
     const bool foreignIsBetter =
         masterSelected && bmcaEnabled && isBetterMaster(selectedMaster, ownDataset());
 
-    if (master && !slave)
+    // clockClass 255 is a clock that can only be a slave (IEEE 1588-2008
+    // §7.6.2.4): it announced itself all the same.
+    const bool mayBeMaster = master && clockClass != PTP_CLOCK_CLASS_SLAVE_ONLY;
+
+    if (mayBeMaster && listening && !masterSelected)
+    {
+        portState = PortState::Listening;
+        return;
+    }
+
+    if (mayBeMaster && !slave)
     {
         portState = foreignIsBetter ? PortState::Passive : PortState::Master;
         return;
     }
 
-    if (master && slave)
+    if (mayBeMaster && slave)
     {
+        // A clock of class 1 to 127 has a source of time of its own and is
+        // never a slave: it stands aside (IEEE 1588-2008 §9.3.3, Figure 26).
+        // It used to give up its reference, or its holdover, for the network.
+        if (foreignIsBetter && clockClass >= 1 && clockClass <= 127)
+        {
+            portState = PortState::Passive;
+            return;
+        }
+
         // With the comparison off there is nothing to decide from, so
         // the roles as configured stand: follow whatever master has been
         // chosen, and announce only while there is none. This used to
@@ -556,7 +645,7 @@ void PTPBase::updatePortState()
     if (slave)
     {
         // A master that sends no Announce is still a master, so a port
-        // that has never heard one goes on following what arrives.
+        // that has never chosen one goes on following what arrives.
         if (masterSelected || !announceHeard)
         {
             portState = PortState::Slave;
@@ -632,11 +721,6 @@ void PTPBase::syncReceiptLost()
     t2new = -1;
     t1lastvalid = false;
     t2lastvalid = false;
-
-    if (logging)
-    {
-        Serial.println("No Sync received, lock lost");
-    }
 }
 
 // The interval the requests go out at: the one the master asks for end to

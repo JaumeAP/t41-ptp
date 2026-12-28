@@ -40,6 +40,20 @@ public:
         parsePTPMessage(msg.data(), (int)msg.size(), ts);
     }
 
+    // The same Announce twice: one alone makes nobody a master.
+    void announce(const std::vector<uint8_t> &msg, NanoTime recv)
+    {
+        feed(msg, recv);
+        feed(msg, recv);
+    }
+
+    // On the air at once, as most tests want it: the first listening of a
+    // port that may be master has tests of its own.
+    void begin()
+    {
+        beginOnAir(*this);
+    }
+
     int closeSocketsCalls = 0;
 
 private:
@@ -1998,16 +2012,16 @@ static void testTheBestMasterIsChosen()
     CHECK(!ptp.hasSelectedMaster());
 
     // A middling master first, then a better one.
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
     CHECK(ptp.hasSelectedMaster());
     CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
 
-    ptp.feed(makeAnnounce(1, kMasterB, /*priority1=*/100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, /*priority1=*/100), 0);
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xBB);
 
     // And it stays chosen when the worse one speaks again.
-    ptp.feed(makeAnnounce(2, kMasterA, 200), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 200), 0);
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
 }
 
@@ -2018,8 +2032,8 @@ static void testTheDatasetDecidesWhenPriorityTies()
     ptp.begin();
 
     // Same priority1, better clockClass wins.
-    ptp.feed(makeAnnounce(1, kMasterA, 128, /*clockClass=*/248), 0);
-    ptp.feed(makeAnnounce(1, kMasterB, 128, /*clockClass=*/6), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 128, /*clockClass=*/248), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 128, /*clockClass=*/6), 0);
     CHECK_EQ(ptp.getSelectedMaster().clockClass, 6);
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xBB);
 
@@ -2027,12 +2041,12 @@ static void testTheDatasetDecidesWhenPriorityTies()
     ptptest::state().reset();
     TestPTP hops(false, true, false);
     hops.begin();
-    hops.feed(makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/3), 0);
+    hops.announce(makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/3), 0);
     CHECK_EQ(hops.getSelectedMaster().stepsRemoved, 3);
     std::vector<uint8_t> closer = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/1);
     // Same grandmaster, a different port announcing it.
     closer[20] = 0xCC;
-    hops.feed(closer, 0);
+    hops.announce(closer, 0);
     CHECK_EQ(hops.getSelectedMaster().stepsRemoved, 1);
 }
 
@@ -2049,8 +2063,8 @@ static void testTwoPathsToOneGrandmasterAreComparedByDistance()
     // Two steps away, and it has not heard yet that the class went to 248.
     std::vector<uint8_t> farther = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/2);
     farther[20] = 0xCC;
-    ptp.feed(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
-    ptp.feed(farther, 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
+    ptp.announce(farther, 0);
     CHECK_EQ(ptp.getSelectedMaster().stepsRemoved, 1);
     CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xAA);
 
@@ -2058,8 +2072,8 @@ static void testTwoPathsToOneGrandmasterAreComparedByDistance()
     ptptest::state().reset();
     TestPTP nearer(false, true, false);
     nearer.begin();
-    nearer.feed(farther, 0);
-    nearer.feed(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
+    nearer.announce(farther, 0);
+    nearer.announce(makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1), 0);
     CHECK_EQ(nearer.getSelectedMaster().stepsRemoved, 1);
 
     // As far away as each other: the lower port identity, not the quality.
@@ -2087,7 +2101,7 @@ static void testOnlyTheChosenMasterIsFollowed()
     TestPTP ptp(false, true, false);
     ptp.begin();
 
-    ptp.feed(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
 
     const NanoTime base = 1000000000LL;
     runCycleFrom(ptp, kMasterB, 1, base, 10000);
@@ -2125,24 +2139,23 @@ static void testAnotherMasterTakesOverWhenTheChosenOneGoesQuiet()
     TestPTP ptp(false, true, false);
     ptp.begin();
 
-    ptp.feed(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
 
     // The worse master keeps announcing, but while the better one is
     // still being heard it does not get a look in.
     ptptest::state().millisNow = 1000;
-    ptp.feed(makeAnnounce(2, kMasterA, 200), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 200), 0);
     ptp.update();
     CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
 
-    // Three announce intervals with nothing from the chosen one and the
-    // choice is released.
+    // Three announce intervals with nothing from the chosen one, and the
+    // one still talking takes over without having to speak again.
+    ptptest::state().millisNow = 3000;
+    ptp.update();
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
     ptptest::state().millisNow = 3001;
     ptp.update();
-    CHECK(!ptp.hasSelectedMaster());
-
-    // The one still talking takes over.
-    ptp.feed(makeAnnounce(3, kMasterA, 200), 0);
     CHECK(ptp.hasSelectedMaster());
     CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
 }
@@ -2156,9 +2169,9 @@ static void testTheChosenMasterMayDowngradeItself()
     // A grandmaster locked to GPS, which then loses its reference and
     // says so. It is still the one being followed until something better
     // speaks up.
-    ptp.feed(makeAnnounce(1, kMasterA, 128, /*clockClass=*/6), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 128, /*clockClass=*/6), 0);
     CHECK_EQ(ptp.getSelectedMaster().clockClass, 6);
-    ptp.feed(makeAnnounce(2, kMasterA, 128, /*clockClass=*/248), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 128, /*clockClass=*/248), 0);
     CHECK_EQ(ptp.getSelectedMaster().clockClass, 248);
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xAA);
 }
@@ -2170,7 +2183,7 @@ static void testDelayResponseFromAnotherMasterIsIgnored()
     ptp.begin();
     ptp.setDelayFilterLength(1);
 
-    ptp.feed(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
 
     const NanoTime base = 1000000000LL;
     const NanoTime pathDelay = 10000;
@@ -2266,7 +2279,7 @@ static void testReleasingAMasterDoesNotOpenThePort()
     TestPTP ptp(false, true, false);
     ptp.begin();
 
-    ptp.feed(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
     const NanoTime base = 1000000000LL;
     runCycleFrom(ptp, kMasterB, 1, base, 10000);
 
@@ -2283,7 +2296,7 @@ static void testReleasingAMasterDoesNotOpenThePort()
     CHECK_EQ(ptptest::state().adjustFreqCalls.size(), corrections);
 
     // Once it announces itself, it is followed.
-    ptp.feed(makeAnnounce(2, kMasterA, 200), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 200), 0);
     CHECK(ptp.hasSelectedMaster());
     runCycleFrom(ptp, kMasterA, 4, base + 3 * NS_PER_S, 10000);
     runCycleFrom(ptp, kMasterA, 5, base + 4 * NS_PER_S, 10000);
@@ -2298,7 +2311,7 @@ static void testOurOwnAnnounceIsIgnored()
 
     uint8_t own[8];
     expectedClockID(own);
-    ptp.feed(makeAnnounce(1, own, /*priority1=*/0), 0);
+    ptp.announce(makeAnnounce(1, own, /*priority1=*/0), 0);
 
     // A port that is master and slave at once must not become its own
     // reference, whatever its own dataset says.
@@ -2313,20 +2326,20 @@ static void testAPinnedMasterIsTheOnlyOneHeard()
     ptp.setMasterIdentity(kMasterA);
 
     // The better master on the segment is not the pinned one.
-    ptp.feed(makeAnnounce(1, kMasterB, /*priority1=*/0), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, /*priority1=*/0), 0);
     CHECK(!ptp.hasSelectedMaster());
 
-    ptp.feed(makeAnnounce(1, kMasterA, 200), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 200), 0);
     CHECK(ptp.hasSelectedMaster());
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xAA);
 
     // And the better one still cannot take it over.
-    ptp.feed(makeAnnounce(2, kMasterB, 0), 0);
+    ptp.announce(makeAnnounce(2, kMasterB, 0), 0);
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xAA);
 
     // Unpinned, the choice is made on the dataset again.
     ptp.clearMasterIdentity();
-    ptp.feed(makeAnnounce(3, kMasterB, 0), 0);
+    ptp.announce(makeAnnounce(3, kMasterB, 0), 0);
     CHECK_EQ(ptp.getSelectedMaster().grandmasterIdentity[0], 0xBB);
 }
 
@@ -2707,7 +2720,7 @@ static void testAMasterStepsAsideForABetterOne()
     CHECK_EQ(ptp.sent.size(), 3);
 
     // A better master announces itself on the same segment.
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/10), 0);
     CHECK(ptp.getPortState() == PortState::Passive);
 
     // Nothing more goes out from here.
@@ -2732,7 +2745,7 @@ static void testAMasterIgnoresAWorseOne()
     ptp.begin();
     ptp.setPriority1(10);
 
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
     CHECK(ptp.getPortState() == PortState::Master);
 
     ptp.announceMessage();
@@ -2746,7 +2759,7 @@ static void testTheComparisonCanBeTurnedOff()
     ptp.begin();
     ptp.setBmcaEnabled(false);
 
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/0), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/0), 0);
     CHECK(ptp.getPortState() == PortState::Master);
     ptp.announceMessage();
     CHECK_EQ(ptp.sent.size(), 1);
@@ -2763,7 +2776,7 @@ static void testAPortThatIsBothFollowsTheBetterClock()
 
     // A better clock appears: this port becomes its slave rather than
     // going quiet, because it is configured to do both.
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     // It no longer sends, and it does follow.
@@ -2788,7 +2801,7 @@ static void testASlaveListensBeforeItChooses()
     // before Announce was parsed at all.
     CHECK(ptp.getPortState() == PortState::Slave);
 
-    ptp.feed(makeAnnounce(1, kMasterB, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     // The master goes quiet: an Announce has been heard on this port, so
@@ -2797,7 +2810,7 @@ static void testASlaveListensBeforeItChooses()
     ptp.update();
     CHECK(ptp.getPortState() == PortState::Listening);
 
-    ptp.feed(makeAnnounce(2, kMasterA, 200), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 200), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 }
 
@@ -2838,7 +2851,7 @@ static void testAMasterDoesNotFollowWhileItAnnounces()
 
     // Told it is the worse clock, it follows that same master.
     ptp.setPriority1(200);
-    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
     runCycleFrom(ptp, kMasterA, 3, base + 2 * NS_PER_S, 10000);
     runCycleFrom(ptp, kMasterA, 4, base + 3 * NS_PER_S, 10000);
@@ -2852,7 +2865,7 @@ static void testOurOwnDatasetChangingDecidesAgain()
     ptp.begin();
     ptp.setPriority1(10);
 
-    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
     CHECK(ptp.getPortState() == PortState::Master);
 
     // Nothing new arrives; this port is simply told it is the worse of
@@ -2873,7 +2886,7 @@ static void testAHeldBackRequestDoesNotSpendItsTurn()
     TestPTP ptp(true, true, true);
     ptp.begin();
     ptp.setPriority1(200);
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     // A peer's request leaves a Pdelay_Resp owed the transmit timestamp,
@@ -2936,7 +2949,7 @@ static void testAPassivePortDoesNotAnswerDelayRequests()
     // A better master takes over the segment. This port is no longer the
     // reference, and answering would pull whoever asked towards a clock
     // that is not it.
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Passive);
     ptp.feed(makeDelayRequest(2, requester), 2001000000LL);
     CHECK_EQ(ptp.sent.size(), 1);
@@ -2956,10 +2969,10 @@ static void testAnAnnounceFromTooFarAwayIsIgnored()
     ptp.begin();
 
     // 255 steps is what a message that has gone round a loop carries.
-    ptp.feed(makeAnnounce(1, kMasterA, 10, 6, 128, /*stepsRemoved=*/255), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10, 6, 128, /*stepsRemoved=*/255), 0);
     CHECK(!ptp.hasSelectedMaster());
 
-    ptp.feed(makeAnnounce(2, kMasterA, 10, 6, 128, /*stepsRemoved=*/254), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 10, 6, 128, /*stepsRemoved=*/254), 0);
     CHECK(ptp.hasSelectedMaster());
 }
 
@@ -2975,7 +2988,7 @@ static void testTheReferenceOutranksTheSync()
     ptp.setPriority1(128);
 
     // A better clock takes the segment, so this port follows it.
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     // The pin is still being fed, and standing aside does not change
@@ -3007,7 +3020,7 @@ static void testASyncCannotBeMistakenForTheReference()
     TestPTP ptp(true, true, false);
     ptp.begin();
     ptp.setPriority1(128);
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
 
     const NanoTime base = 1000000000LL;
     const NanoTime referenceError = 300;
@@ -3036,7 +3049,7 @@ static void testTheSyncTakesTheClockBackWhenTheReferenceStops()
     TestPTP ptp(true, true, false);
     ptp.begin();
     ptp.setPriority1(128);
-    ptp.feed(makeAnnounce(1, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
 
     const NanoTime base = 1000000000LL;
     ptp.ppsInterruptTriggered(base, base + 300);
@@ -3048,7 +3061,7 @@ static void testTheSyncTakesTheClockBackWhenTheReferenceStops()
     // The reference stops. Past the timeout it is gone, and the network
     // is what is left to discipline this clock.
     ptptest::state().millisNow += EXTERNAL_REFERENCE_TIMEOUT_MS + 1;
-    ptp.feed(makeAnnounce(2, kMasterA, 10), 0);
+    ptp.announce(makeAnnounce(2, kMasterA, 10), 0);
 
     runCycleFrom(ptp, kMasterA, 1, base, 10000);
     runCycleFrom(ptp, kMasterA, 2, base + NS_PER_S, 10000);
@@ -3182,7 +3195,7 @@ static void testThePpsDoesNotThrowAwayTheMeasuredPathDelay()
 
     // A better clock on the segment, so this port follows it while still
     // being the one wired to the reference.
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/10), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/10), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     const NanoTime base = 1000000000LL;
@@ -3248,7 +3261,7 @@ static void testPinningReleasesTheStateWithTheChoice()
     ptp.begin();
 
     // A better master on the segment takes this one off the air.
-    ptp.feed(makeAnnounce(1, kMasterB, /*priority1=*/0), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, /*priority1=*/0), 0);
     CHECK(ptp.getPortState() == PortState::Passive);
 
     // Pinning another identity drops the choice, and the state that came
@@ -3263,7 +3276,7 @@ static void testPinningReleasesTheStateWithTheChoice()
     // master chosen is Listening, not Slave.
     TestPTP slave(false, true, false);
     slave.begin();
-    slave.feed(makeAnnounce(1, kMasterB, 100), 0);
+    slave.announce(makeAnnounce(1, kMasterB, 100), 0);
     CHECK(slave.getPortState() == PortState::Slave);
     slave.setMasterIdentity(kMasterA);
     CHECK(slave.getPortState() == PortState::Listening);
@@ -3313,7 +3326,7 @@ static void testAPortThatIsBothStillSlavesWithTheComparisonOff()
     // stay Master for ever -- the comparison being off made the test
     // that put it into Slave false whatever arrived -- so the slave half
     // of a port configured as both never ran at all.
-    ptp.feed(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, /*priority1=*/200), 0);
     CHECK(ptp.getPortState() == PortState::Slave);
 
     ptp.sent.clear();
@@ -3621,7 +3634,7 @@ static void testARefusedAnnounceDoesNotEndTheSynchronisation()
     CHECK_EQ(countSentOfType(ptp, 1), 1);
 
     const uint8_t other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    ptp.feed(makeAnnounce(1, other, 128, 248, 128, MAX_STEPS_REMOVED), 0);
+    ptp.announce(makeAnnounce(1, other, 128, 248, 128, MAX_STEPS_REMOVED), 0);
     CHECK(!ptp.hasSelectedMaster());
     CHECK(ptp.getPortState() == PortState::Slave);
 
@@ -3847,8 +3860,412 @@ static void testASecondBeginReinitialisesTheSockets()
     CHECK_EQ(countSentOfType(ptp, 8), 1);
 }
 
+// ------------------------------------------- the foreign masters, §9.3.2
+
+// One Sync pair with no answer to whatever request it starts.
+static void feedSyncPair(TestPTP &ptp, const uint8_t *identity, uint16_t sequenceID, NanoTime t1,
+                         NanoTime t2)
+{
+    std::vector<uint8_t> sync = makeSync(sequenceID);
+    putSource(sync, identity);
+    std::vector<uint8_t> followUp = makeFollowUp(sequenceID, t1);
+    putSource(followUp, identity);
+    ptp.feed(sync, t2);
+    ptp.feed(followUp, 0);
+    ptp.update();
+}
+
+// IEEE 1588-2008 §9.3.2.5: a second Announce within four of its intervals.
+static void testOneAnnounceMakesNobodyAMaster()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    CHECK(!ptp.hasSelectedMaster());
+    // Too late to be the second.
+    ptptest::state().millisNow = 4001;
+    ptp.feed(makeAnnounce(2, kMasterA, 100), 0);
+    CHECK(!ptp.hasSelectedMaster());
+    ptptest::state().millisNow = 8001;
+    ptp.feed(makeAnnounce(3, kMasterA, 100), 0);
+    CHECK(ptp.hasSelectedMaster());
+
+    // One forged Announce, better than anything, with the longest interval
+    // there is, does not take the clock.
+    std::vector<uint8_t> forged = makeAnnounce(1, kMasterB, 0);
+    forged[33] = 7;
+    ptp.feed(forged, 0);
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+}
+
+// Nor does it put an end to a master that sends no Announce.
+static void testOneAnnounceDoesNotEndTheSynchronisation()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.feed(makeAnnounce(1, kMasterB, 0), 0);
+
+    const NanoTime base = 1000000000LL;
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// Each master timed by its own interval, and by ours when it names none that
+// a port can obey (§7.7.2.2). The one before used to lend it its own.
+static void testEachMasterIsTimedByItsOwnInterval()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    std::vector<uint8_t> slow = makeAnnounce(1, kMasterA, 100);
+    slow[33] = 3;  // every eight seconds
+    ptp.announce(slow, 0);
+    ptptest::state().millisNow = 24000;
+    ptp.update();
+    CHECK(ptp.hasSelectedMaster());
+    ptptest::state().millisNow = 24001;
+    ptp.update();
+    CHECK(!ptp.hasSelectedMaster());
+
+    // Our own default is one every two seconds.
+    std::vector<uint8_t> silent = makeAnnounce(1, kMasterB, 100);
+    silent[33] = 0x7f;
+    ptp.announce(silent, 0);
+    ptptest::state().millisNow = 24001 + 6000;
+    ptp.update();
+    CHECK(ptp.hasSelectedMaster());
+    ptptest::state().millisNow = 24001 + 6001;
+    ptp.update();
+    CHECK(!ptp.hasSelectedMaster());
+}
+
+// §9.3.2.5: 255 steps away is not a master, and the one followed is left when
+// it says so, not three intervals later.
+static void testAMasterThatGoesOutOfReachIsLeftAtOnce()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.announce(makeAnnounce(1, kMasterB, 200), 0);
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+
+    ptp.feed(makeAnnounce(2, kMasterA, 100, 248, 128, /*stepsRemoved=*/255), 0);
+    CHECK(ptp.hasSelectedMaster());
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
+}
+
+// A path that still relays the old class of a grandmaster, and another
+// grandmaster between the old class and the new one: three datasets that each
+// beat the next. The choice used to move with every Announce.
+static void testAnOldPathDoesNotMakeTheChoiceGoRound()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+
+    const std::vector<uint8_t> near = makeAnnounce(1, kMasterA, 128, 248, 128, /*stepsRemoved=*/1);
+    std::vector<uint8_t> old = makeAnnounce(1, kMasterA, 128, 6, 128, /*stepsRemoved=*/2);
+    old[20] = 0xCC;
+    const std::vector<uint8_t> between = makeAnnounce(1, kMasterB, 128, 7);
+
+    ptp.announce(near, 0);
+    ptp.announce(old, 0);
+    ptp.announce(between, 0);
+    for (int i = 0; i < 3; i++)
+    {
+        ptp.feed(near, 0);
+        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
+        ptp.feed(old, 0);
+        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
+        ptp.feed(between, 0);
+        CHECK_EQ(ptp.getSelectedMaster().portIdentity[0], 0xBB);
+    }
+}
+
+// More identities than the table has room for push out neither the master in
+// use nor the one behind it.
+static void testInventedMastersPushNobodyOut()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
+    ptp.announce(makeAnnounce(1, kMasterB, 200), 0);
+    ptptest::state().millisNow = 2000;
+    ptp.feed(makeAnnounce(2, kMasterB, 200), 0);
+
+    for (int i = 0; i < 50; i++)
+    {
+        const uint8_t invented[8] = {1, 2, 3, 4, 5, 6, 7, (uint8_t)i};
+        ptp.feed(makeAnnounce(1, invented, 0), 0);
+    }
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 100);
+    ptptest::state().millisNow = 3001;
+    ptp.update();
+    CHECK(ptp.hasSelectedMaster());
+    CHECK_EQ(ptp.getSelectedMaster().priority1, 200);
+}
+
+// millis() comes round again after 49.7 days, and an Announce from the round
+// before is not the first of two.
+static void testAnAnnounceFromBeforeTheWrapIsForgotten()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.feed(makeAnnounce(1, kMasterA, 100), 0);
+    ptptest::state().millisNow = 600000;
+    ptp.update();
+    ptptest::state().millisNow = 0x100000000UL + 100;
+    ptp.feed(makeAnnounce(2, kMasterA, 100), 0);
+    CHECK(!ptp.hasSelectedMaster());
+}
+
+// Two clocks 50 us apart. The first pair of the new one was measured against
+// the last of the old one and gave 50000 ns/s of drift that is nobody's; the
+// path delay was the old one's; and the Delay_Req waited as long as the old
+// one had asked for.
+static void testNothingOfTheLastMasterIsLeft()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.announce(makeAnnounce(1, kMasterA, 200), 0);
+
+    const NanoTime base = 1000000000LL;
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    ptptest::state().randomValue = 200000;
+    // The answer to this one asks for a request every 128 s.
+    setTxTimestamp(base + NS_PER_S + 500000000LL);
+    feedSyncPair(ptp, kMasterA, 2, base + NS_PER_S, base + NS_PER_S + 10000);
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp),
+                                                 base + NS_PER_S + 500010000LL);
+    putSource(response, kMasterA);
+    response[33] = 7;
+    ptp.feed(response, 0);
+    ptp.update();
+    const size_t adjustments = ptptest::state().adjustFreqCalls.size();
+    const size_t requests = countSentOfType(ptp, 1);
+    CHECK(ptp.isSyncReceiptValid());
+
+    ptp.announce(makeAnnounce(1, kMasterB, 100), 0);
+    CHECK(!ptp.isSyncReceiptValid());
+    CHECK_EQ(ptp.getLockCount(), 0);
+
+    const NanoTime apart = 50000;
+    const NanoTime third = base + 2 * NS_PER_S;
+    setTxTimestamp(third + 500000000LL);
+    feedSyncPair(ptp, kMasterB, 1, third - apart, third + 30000);
+    CHECK_EQ(countSentOfType(ptp, 1), requests + 1);
+    feedSyncPair(ptp, kMasterB, 2, third - apart + NS_PER_S, third + 30000 + NS_PER_S);
+    // No path to the new one is known yet, so nothing is corrected.
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), adjustments);
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 0);
+}
+
+// The other way: a clock followed by its Sync that then announces itself is
+// the same clock, and what is known of it stays.
+static void testTheClockAlreadyFollowedIsNotForgotten()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
+    CHECK(ptp.isSyncReceiptValid());
+    feedSyncPair(ptp, kMasterA, 2, base + NS_PER_S, base + NS_PER_S + 10000);
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
+}
+
+// §9.2.5 and §9.2.6.11: a port that may be master listens for three of its
+// announce intervals first.
+static void testAPortListensBeforeItIsMaster()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, false);
+    ptp.PTPBase::begin();
+    CHECK(ptp.getPortState() == PortState::Listening);
+    ptp.announceMessage();
+    ptp.syncMessage();
+    ptptest::state().millisNow = 6000;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Listening);
+    CHECK_EQ(ptp.sent.size(), 0);
+    ptptest::state().millisNow = 6001;
+    ptp.update();
+    CHECK(ptp.getPortState() == PortState::Master);
+
+    // A better clock heard meanwhile: this port is never master at all.
+    ptptest::state().reset();
+    TestPTP aside(true, false, false);
+    aside.PTPBase::begin();
+    aside.feed(makeAnnounce(1, kMasterA, 10), 0);
+    CHECK(aside.getPortState() == PortState::Listening);
+    aside.feed(makeAnnounce(2, kMasterA, 10), 0);
+    CHECK(aside.getPortState() == PortState::Passive);
+
+    // A worse one: there is nothing left to wait for.
+    ptptest::state().reset();
+    TestPTP better(true, true, false);
+    better.PTPBase::begin();
+    better.announce(makeAnnounce(1, kMasterA, 200), 0);
+    CHECK(better.getPortState() == PortState::Master);
+
+    // With the comparison off it sends from the start.
+    ptptest::state().reset();
+    TestPTP alone(true, false, false);
+    alone.setBmcaEnabled(false);
+    alone.PTPBase::begin();
+    CHECK(alone.getPortState() == PortState::Master);
+}
+
+// §9.3.3, Figure 26: class 1 to 127 stands aside and is never a slave.
+static void testAClockWithASourceOfItsOwnIsNeverASlave()
+{
+    const struct
+    {
+        uint8_t clockClass;
+        PortState expected;
+    } cases[] = {{6, PortState::Passive},
+                 {13, PortState::Passive},
+                 {127, PortState::Passive},
+                 {128, PortState::Slave},
+                 {248, PortState::Slave}};
+    for (const auto &c : cases)
+    {
+        ptptest::state().reset();
+        TestPTP ptp(true, true, false);
+        ptp.begin();
+        ptp.setClockClass(c.clockClass);
+        ptp.announce(makeAnnounce(1, kMasterA, 10), 0);
+        CHECK(ptp.getPortState() == c.expected);
+    }
+}
+
+// §7.6.2.4: class 255 is a clock that can only be a slave.
+static void testASlaveOnlyClassIsNeverMaster()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, false);
+    ptp.begin();
+    ptp.setClockClass(255);
+    CHECK(ptp.getPortState() == PortState::Listening);
+    ptp.announceMessage();
+    CHECK_EQ(ptp.sent.size(), 0);
+    ptp.setClockClass(254);
+    CHECK(ptp.getPortState() == PortState::Master);
+
+    TestPTP both(true, true, false);
+    both.begin();
+    both.setClockClass(255);
+    CHECK(both.getPortState() == PortState::Slave);
+}
+
+// A pinned identity is the only one followed, also before any Announce.
+static void testAPinnedMasterIsTheOnlyOneWhoseSyncIsTaken()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    ptp.setMasterIdentity(kMasterA);
+    const NanoTime base = 1000000000LL;
+    runCycleFrom(ptp, kMasterB, 1, base, 10000);
+    CHECK(!ptp.isSyncReceiptValid());
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// Our own grandmaster identity relayed by another port, with the better class
+// we had before: the same clock one step further away (§9.3.4, Figure 28).
+static void testOurOwnClockRelayedIsNotABetterOne()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, false);
+    ptp.begin();
+    uint8_t own[8];
+    expectedClockID(own);
+    std::vector<uint8_t> relayed = makeAnnounce(1, own, 128, 6, 128, /*stepsRemoved=*/1);
+    putSource(relayed, kMasterA);
+    ptp.announce(relayed, 0);
+    CHECK(ptp.hasSelectedMaster());
+    CHECK(ptp.getPortState() == PortState::Master);
+
+    // Another grandmaster better than this one does take the segment.
+    ptp.announce(makeAnnounce(1, kMasterB, 100, 6), 0);
+    CHECK(ptp.getPortState() == PortState::Passive);
+}
+
+// With no master chosen a Sync is taken from anybody, but its Follow_Up and
+// the answer to the request have to come from the same port.
+static void testTheHalvesOfAnExchangeComeFromOnePort()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    ptp.begin();
+    const NanoTime base = 1000000000LL;
+
+    std::vector<uint8_t> sync = makeSync(1);
+    putSource(sync, kMasterA);
+    std::vector<uint8_t> foreign = makeFollowUp(1, base - 700000);
+    putSource(foreign, kMasterB);
+    std::vector<uint8_t> followUp = makeFollowUp(1, base);
+    putSource(followUp, kMasterA);
+    ptp.feed(sync, base + 10000);
+    ptp.feed(foreign, 0);
+    ptp.feed(followUp, 0);
+    setTxTimestamp(base + 500000000LL);
+    ptp.update();
+
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp),
+                                                 base + 500800000LL);
+    putSource(response, kMasterB);
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 0);
+    response = makeResponse(9, lastSentSequenceID(ptp), base + 500010000LL);
+    putSource(response, kMasterA);
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), 10000);
+}
+
+// A segment that loops multicast brings our own request back.
+static void testOurOwnPeerRequestIsNotAnswered()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, false, true);
+    ptp.begin();
+    uint8_t own[10] = {0};
+    expectedClockID(own);
+    own[9] = 1;
+    ptp.feed(makePeerDelayRequest(1, own), 1000000000LL);
+    CHECK_EQ(ptp.sent.size(), 0);
+}
+
 void runPtpBaseTests()
 {
+    testOneAnnounceMakesNobodyAMaster();
+    testOneAnnounceDoesNotEndTheSynchronisation();
+    testEachMasterIsTimedByItsOwnInterval();
+    testAMasterThatGoesOutOfReachIsLeftAtOnce();
+    testAnOldPathDoesNotMakeTheChoiceGoRound();
+    testInventedMastersPushNobodyOut();
+    testAnAnnounceFromBeforeTheWrapIsForgotten();
+    testNothingOfTheLastMasterIsLeft();
+    testTheClockAlreadyFollowedIsNotForgotten();
+    testAPortListensBeforeItIsMaster();
+    testAClockWithASourceOfItsOwnIsNeverASlave();
+    testASlaveOnlyClassIsNeverMaster();
+    testAPinnedMasterIsTheOnlyOneWhoseSyncIsTaken();
+    testOurOwnClockRelayedIsNotABetterOne();
+    testTheHalvesOfAnExchangeComeFromOnePort();
+    testOurOwnPeerRequestIsNotAnswered();
     testBufferConversions();
     testSecondsAreClampedNotWrapped();
     testShortMessagesAreIgnored();
