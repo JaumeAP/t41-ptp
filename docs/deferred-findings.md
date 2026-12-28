@@ -13,4 +13,6 @@ Findings left for the next change of the same code. Items 1 to 6 need the board.
 9. `src/ptp/ptp-send.cpp`, `peerDelayResponseMessage`: the correction of the Pdelay_Req is returned in the Pdelay_Resp. For a two-step responder, IEEE 1588-2008 11.4.3 has to be read again: it may belong in the Pdelay_Resp_Follow_Up. The delay the other end works out is the same either way.
 10. `src/ptp/ptp-base.cpp`, `serviceAnnounceTimeout`: a better clock heard once at the very end of the first listening is a master only at its second Announce, and this port is Master until then, an interval at the most.
 11. `src/ptp/ptp-config.cpp`, `setDomainNumber`, `setMajorSdoId`: changed while running, the master of the domain before stays chosen until its Announce times out.
-12. `CLAUDE.md`: a count of checks that is out of date.
+12. `CLAUDE.md`: it still gives over 800 checks where there are some 2500, two test functions where there are five, a history of two commits, and the workflow file as of no use; and it does not name `ptp-foreign-masters.h`.
+13. `src/ptp/ptp-parse.cpp`, `parseAnnounceMessage`: `alternateMasterFlag` is not looked at, neither in the Announce nor in the Sync. What the standard asks of a port that does not use the alternate master option has to be read before writing a rule.
+14. `src/ptp/ptp-discipline.cpp`, `getLockCount`: on a port with no master the lock count of a reference that has gone stays as it was. `examples/PTPNode` goes by its own count of edges and does not depend on it.
