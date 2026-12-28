@@ -3445,6 +3445,29 @@ static void testNoTwoClocksAreMeasuredTogether()
     CHECK_EQ(countSentOfType(ptp, 1), 0);
 }
 
+// The path to a master that is still chosen is the same after a gap in its
+// Sync, and corrects the first pairs that come back.
+static void testTheChosenMasterKeepsItsPathThroughAGap()
+{
+    ptptest::state().reset();
+    TestPTP ptp(false, true, false);
+    beginOnAir(ptp);
+    const NanoTime base = 1000000000LL;
+    ptp.announce(makeAnnounce(1, kMasterA, 100), 0);
+    runCycleFrom(ptp, kMasterA, 1, base, 10000);
+    ptptest::state().millisNow = 2500;
+    ptp.announce(makeAnnounce(3, kMasterA, 100), 0);
+    ptptest::state().millisNow = 3500;
+    ptp.update();
+    CHECK(ptp.hasSelectedMaster());
+    CHECK(!ptp.isSyncReceiptValid());
+
+    const size_t adjustments = ptptest::state().adjustFreqCalls.size();
+    feedSyncPair(ptp, kMasterA, 2, base + 4 * NS_PER_S, base + 4 * NS_PER_S + 10000);
+    feedSyncPair(ptp, kMasterA, 3, base + 5 * NS_PER_S, base + 5 * NS_PER_S + 10000);
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), adjustments + 1);
+}
+
 // §9.3.2.5 asks for two Announces, and one that the network delivers twice is
 // one.
 static void testARepeatedAnnounceIsOne()
@@ -3954,6 +3977,46 @@ static void testAnEdgeDuringTheStepMovesWithIt()
     {
         CHECK_EQ(ptptest::state().adjustFreqCalls[0], 0.0);
     }
+}
+
+// The fine correction goes to the edge that was measured, also when another has
+// come in the meantime: the rate is the same as when it comes after.
+static void testAnEdgeDuringAFineCorrectionChangesNothing()
+{
+    static TestPTP *port = nullptr;
+    static const NanoTime base = 4000000000LL;
+    double rate[2] = {0.0, 1.0};
+    for (int during = 0; during < 2; during++)
+    {
+        ptptest::state().reset();
+        TestPTP ptp(true, false, false);
+        port = &ptp;
+        beginOnAir(ptp);
+        ptp.ppsInterruptTriggered(base, base + 100);
+        ptp.update();
+        ptp.ppsInterruptTriggered(base + NS_PER_S, base + NS_PER_S + 100);
+        if (during == 1)
+        {
+            ptptest::onInterrupts = [] {
+                ptptest::onInterrupts = nullptr;
+                port->ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S);
+            };
+        }
+        ptp.update();
+        CHECK(ptptest::onInterrupts == nullptr);
+        if (during == 0)
+        {
+            ptp.ppsInterruptTriggered(base + 2 * NS_PER_S, base + 2 * NS_PER_S);
+        }
+        ptp.update();
+        CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 0);
+        CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 2);
+        if (ptptest::state().adjustFreqCalls.size() == 2)
+        {
+            rate[during] = ptptest::state().adjustFreqCalls[1];
+        }
+    }
+    CHECK_EQ(rate[0], rate[1]);
 }
 
 // A reference that has been away starts again from one edge.
@@ -5098,6 +5161,8 @@ void runPtpBaseTests()
 {
     testMastersHeardOnceMakeRoom();
     testAnEdgeDuringTheStepMovesWithIt();
+    testAnEdgeDuringAFineCorrectionChangesNothing();
+    testTheChosenMasterKeepsItsPathThroughAGap();
     testThePinDoesNotPutAPortOnTheAir();
     testThePinEndsTheLockOnTheClockBefore();
     testTheAnnounceTimeoutHasARandomPart();
