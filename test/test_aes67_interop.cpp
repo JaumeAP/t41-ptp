@@ -139,7 +139,7 @@ void runAes67InteropTests()
     {
         ptptest::state().reset();
         InteropMaster master;
-        master.begin();
+        beginOnAir(master);
 
         const NanoTime arrival = 5000000000LL;
         master.feed(request.bytes, arrival);

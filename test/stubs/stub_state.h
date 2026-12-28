@@ -65,6 +65,10 @@ struct StubState
     unsigned long millisNow = 0;
     uint32_t randomValue = 0;
     std::vector<uint32_t> randomBounds;
+    std::vector<uint32_t> randomSeeds;
+
+    // What interrupts() runs, a null pointer for nothing.
+    void (*onInterrupts)() = nullptr;
 
     // Layer 2 transport.
     // Multicast MAC filters the library asked for: address and whether it
@@ -77,6 +81,11 @@ struct StubState
     bool endFrameResult = true;
     // How many bytes a frame write accepts, -1 for all of them.
     int frameWriteLimit = -1;
+    // How many bytes a read of a frame or a datagram gives at most, -1 for all
+    // that are asked for.
+    int readLimit = -1;
+    // Whether what arrives has a receive timestamp.
+    bool rxTimestamps = true;
     Datagram currentFrame;       // what parseFrame() last handed out
     SentFrame frameUnderConstruction;
 

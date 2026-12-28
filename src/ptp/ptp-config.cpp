@@ -77,27 +77,23 @@ void PTPBase::setMasterIdentity(const uint8_t *identity)
         pinnedMasterIdentity[i] = identity[i];
     }
     masterIdentityPinned = true;
-    masterSelected = false;
-    // The choice is gone, so the state that came out of it is too.
-    // Dropping masterSelected on its own left the port where the last
-    // comparison had put it: a master-only port that had stood aside
-    // stayed Passive, and nothing brings a Passive port back without a
-    // selected master to release -- so it never announced again, and the
-    // pinned master it was waiting for was the only thing that could
-    // ever have freed it.
-    updatePortState();
+    startChoosingAgain();
 }
 
 void PTPBase::clearMasterIdentity()
 {
     masterIdentityPinned = false;
-    masterSelected = false;
-    updatePortState();
+    startChoosingAgain();
 }
 
 void PTPBase::setBmcaEnabled(bool val)
 {
     bmcaEnabled = val;
+    if (!bmcaEnabled)
+    {
+        // Nothing to listen for: whatever is heard, this port sends.
+        listening = false;
+    }
     updatePortState();
 }
 
@@ -179,6 +175,8 @@ void PTPBase::setLogSyncInterval(int8_t val)
 void PTPBase::setLogAnnounceInterval(int8_t val)
 {
     logAnnounceInterval = clampLogInterval(val);
+    // A port still in its first listening waits by the new one.
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
 }
 
 // Clamped like the one the wire carries.

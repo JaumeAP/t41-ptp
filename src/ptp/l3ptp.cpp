@@ -3,7 +3,7 @@
 #include "l3ptp.h"
 
 // The most we read from a datagram. The longest PTP message this library
-// parses is 54 bytes; anything beyond that is TLVs nothing here looks at.
+// parses is 64 bytes; anything beyond that is TLVs nothing here looks at.
 //
 // A fixed buffer, not a variable-length one. It used to be
 // `uint8_t buf[esize]`, with esize straight from parsePacket(): the size
@@ -12,6 +12,7 @@
 // default in lwIP and is not turned off in QNEthernet's lwipopts.h, so a
 // fragmented datagram can arrive larger.
 static constexpr int PTP_RECV_BUF_LEN = 64;
+static_assert(PTP_RECV_BUF_LEN >= PTP_ANNOUNCE_LEN, "parsePTPMessage reads this far");
 
 // How many datagrams one socket may hand over in a single update().
 //
@@ -142,12 +143,23 @@ void l3PTP::drainSocket(qindesign::network::EthernetUDP *socket)
         {
             return;
         }
+        // Without the time it arrived at there is nothing to measure, and
+        // recv_ts would be whatever the stack held.
         timespec recv_ts;
-        socket->timestamp(recv_ts);
+        if (!socket->timestamp(recv_ts))
+        {
+            continue;
+        }
         uint8_t buf[PTP_RECV_BUF_LEN];
         const int n = size > PTP_RECV_BUF_LEN ? PTP_RECV_BUF_LEN : size;
-        socket->read(buf, static_cast<size_t>(n));
-        parsePTPMessage(buf,n,recv_ts);
+        // A short read leaves part of the buffer as it was on the stack.
+        if (socket->read(buf, static_cast<size_t>(n)) != n)
+        {
+            continue;
+        }
+        // The length the datagram arrived with, which is what the message's
+        // own length is checked against.
+        parsePTPMessage(buf,size,recv_ts);
     }
 }
 

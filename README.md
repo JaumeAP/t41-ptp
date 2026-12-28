@@ -16,9 +16,9 @@ The parts this runs on, and where they can be ordered, are in
 - Teensy 4.1 with Ethernet adapter
 - Working Teensy Arduino environment
 
-This is a package of the `JaumeAP/AES67` monorepo. It used to be a repository
-of its own, `JaumeAP/t41-ptp`, which is gone now. The two libraries it needs
-arrive differently, and the difference is whose code it is.
+This is the repository `JaumeAP/t41-ptp`, which the `JaumeAP/AES67` monorepo
+carries as a submodule. The two libraries it needs arrive differently, and the
+difference is whose code it is.
 
 - `libraries/QNEthernet` — QNEthernet with IEEE 1588 support: [HedgeHawk's `ieee1588-2-fix`](https://github.com/HedgeHawk/QNEthernet/tree/ieee1588-2-fix) plus this fork's own commits. A `git subtree`, not a submodule and not a bare copy: upstream's 617 commits are commits of THIS repository, under this path, so `git log` answers where any line came from and a clone needs nothing initialised. Bringing later upstream work in, if there ever is any worth having:
 
@@ -26,7 +26,7 @@ arrive differently, and the difference is whose code it is.
   git subtree pull --prefix libraries/QNEthernet \
     https://github.com/HedgeHawk/QNEthernet.git ieee1588-2-fix
   ```
-- `libraries/Time` — `TimeLib.h`, used for the log output. This one is upstream's own, [PaulStoffregen/Time](https://github.com/PaulStoffregen/Time), a submodule of the monorepo pinned at `a18e50d` (v1.6.1): run `git submodule update --init` after cloning, or the directory is empty.
+- `libraries/Time` — `TimeLib.h`, used for the log output. This one is upstream's own, [PaulStoffregen/Time](https://github.com/PaulStoffregen/Time), a submodule pinned at `a18e50d` (v1.6.1): run `git submodule update --init` after cloning, or the directory is empty.
 
 #### Why QNEthernet comes from a fork
 
@@ -34,7 +34,7 @@ Not for convenience. Upstream cannot supply this code, in three separate ways:
 
 - **`ssilverman/QNEthernet`'s `master` has no IEEE 1588 at all** — no `EthernetIEEE1588Class`, no `adjustFreq()`, no frame timestamping. Everything this library stands on has only ever lived on branches that were never merged into it.
 - **The branch it did live on has been rewritten since.** The 2022 commit this fork is built on is no longer served by upstream at all: asking for it answers `couldn't find remote ref`. It survives on HedgeHawk's `ieee1588-2-fix`, which is what the copy here is made of.
-- **Six commits between that base and this fork's tip are load-bearing**, by Jens Schleusner (IMS Hannover, the authors of the paper): the timer-event functions the reference input needs, `EthernetIEEE1588Class::offsetTimer()` — the servo's coarse step, called at `src/ptp/ptp-base.cpp:719` — and `adjustFreq()` taking a `double` rather than an `int`, which is what lets the fine term of the servo command less than a nanosecond per second. Today's upstream `ieee1588-2` branch, 2100 commits further on, has neither of the last two.
+- **Six commits between that base and this fork's tip are load-bearing**, by Jens Schleusner (IMS Hannover, the authors of the paper): the timer-event functions the reference input needs, `EthernetIEEE1588Class::offsetTimer()` — the servo's coarse step, called from `PTPBase::stepClock()` — and `adjustFreq()` taking a `double` rather than an `int`, which is what lets the fine term of the servo command less than a nanosecond per second. Today's upstream `ieee1588-2` branch, 2100 commits further on, has neither of the last two.
 
 The commits on top of that are this fork's own: `math.h` included in `lwip_t41.c`, without which the library does not build on current GCC; `~EthernetUDP` made virtual; the seconds of a timestamp (`internal/ieee1588_seconds.h`) and of a timer reading (`enet_ieee1588_read_timer()`) taken around the wrap of the timer or a step of the clock, which came out one second off; the transmit timestamp read while its event still stands, the only time it is valid; a wrap no longer counted on top of the seconds just written to the timer; a transmit timestamp no longer lost to the next frame sent; and the two socket options, `EthernetUDP::setMulticastTTL()` — called six times from `src/ptp/l3ptp.cpp`, and upstream's nearest equivalent, `setOutgoingTTL()`, has a different signature and is not multicast-specific — and `EthernetUDP::setOutgoingDiffServ()`, which marks the DSCP the AES67 and RAVENNA guides ask for.
 
@@ -97,6 +97,8 @@ A master sends `Sync` and `Announce` when the sketch calls `syncMessage()` and `
 
 The defaults announce a free-running clock disciplined by nothing. A grandmaster with a real reference should say so: `setClockClass(6)` and `setTimeSource(0x20)` for GPS, and `setTimeTraceable(true)` once it is locked.
 
+The firmware has to take the class back as well. A port of class 1 to 127 is never a slave, so one that has lost its reference and still announces such a class stands aside for a better master without following it, and its clock drifts. The library does not know what the class rests on: when the reference is lost, and any holdover worth claiming is over, call `setClockClass()` with a value above 127, 248 for a free-running clock. `examples/PTPNode` does it.
+
 ### Rates and identity
 
 `l3PTP::setDscp()` marks the PTP datagrams: the value is the DSCP itself, 0 to 63, and 0 — unmarked, what lwIP sends — is the default. The AES67 and RAVENNA guides mark PTP so it does not queue behind the audio it is timing; which value depends on the network, so the library takes it rather than choosing (EF is 46, and CS7, what Dante marks PTP with, is 56). It needs `EthernetUDP::setOutgoingDiffServ()`, which is in the QNEthernet fork this library carries.
@@ -123,24 +125,41 @@ The servo's decision is `t41ptp::servoUpdate()` in `src/ptp/ptp-servo.h`: the dr
 
     make -C test
 
-Its assertions cover the message parsers and their length guards, the end-to-end and peer-delay exchanges, the servo — both through `PTPBase` and, in `test/test_servo.cpp`, on its own — the master selection, the receipt timeouts, both transports, and the driver's 1588 timestamps. `ci/` builds the example for the board with PlatformIO, which the same makefile drives:
+Its assertions cover the message parsers and their length guards, the end-to-end and peer-delay exchanges, the servo — both through `PTPBase` and, in `test/test_servo.cpp`, on its own — the master selection, with the table of foreign masters on its own in `test/test_foreign_masters.cpp`, the receipt timeouts, both transports, and the driver's 1588 timestamps. `ci/` builds the example for the board with PlatformIO, which the same makefile drives:
 
     make -C test board
 
 It needs PlatformIO on the path (`PIO=` overrides the command). Nothing it produces is versioned; `make -C test clean` removes it along with the host binary.
 
-`scripts/gate.sh` is this package's gate: it runs the host tests with `-Werror`, and the board build with `--board` when PlatformIO is there. The monorepo's `scripts/gate.sh` calls it along with every other package's, and `.githooks/pre-push` runs that one, so a change here is checked before it can be pushed. It was not, until 2026-09-05: the workflow that used to run these two builds only fires at the root of a repository, and this is a package inside one.
+`test/interop/run.py` runs this library against ptp4l, the daemon of linuxptp, on Linux and without a board: following it, also over a path of 5 ms, leading it, end to end and peer to peer, choosing the same master as it does, and leaving other domains alone. Each runs in network namespaces of its own with software timestamps, and `--broken` runs each again with a fault put into the library, which it has to notice:
+
+    sudo apt install linuxptp
+    sudo python3 test/interop/run.py --broken
+
+It is run on Ubuntu 24.04, with linuxptp 4.0. The package of 26.04, linuxptp 4.4, has an AppArmor profile that keeps ptp4l from the files of this check, which are in `/tmp`. There, add the line `/tmp/t41ip-*/** rwmk,` to `/etc/apparmor.d/local/usr.sbin.ptp4l` and load it with `sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.ptp4l`. That comes from reading the profile: the check has not been run there.
+
+What it cannot say anything about is the board: its hardware timestamps, and how close two boards get.
+
+`.github/workflows/checks.yml` runs the gate below with `AES67_ANALYSE=1`, the parser under libFuzzer, and this check on every pull request and on `main`.
+
+`scripts/gate.sh` is the gate: it runs the host tests with `-Werror`, the analysers, the sanitizers and the parser fuzzer with `AES67_ANALYSE=1`, and the board build with `--board` when PlatformIO is there. The monorepo's own gate calls it along with every other package's.
 
 ## What this fork changed
 
-The implementation was audited five times and the findings fixed. The changes that alter behaviour rather than merely fixing a defect:
+The implementation was audited and the findings fixed. [docs/differences-from-upstream.md](docs/differences-from-upstream.md) lists every correction, with the clause of the standard where there is one. The changes that alter behaviour rather than merely fixing a defect:
 
 - The clock is corrected on every Sync pair, against the path delay measured most recently, and the `Delay_Req` follows the interval the master announces instead of going out once per Sync.
 - Peer delay runs between neighbours and not off the synchronisation tree: a port measuring the delay peer to peer sends its `Pdelay_Req` on its own interval, in whatever state it is in and whether or not any Sync is arriving, and `setLogMinDelayReqInterval()` is what sets that interval — there is no master to name one, and the `Pdelay_Resp` carries `0x7f` where the end-to-end answer carries a rate. It used to be armed by a matched Sync pair, like the end-to-end request, so a peer-delay master never measured its link at all and a slave did not until a master turned up.
 - The path delay is the minimum of the last eight measurements rather than the last one. `setDelayFilterLength(1)` restores the old behaviour.
-- A slave parses `Announce`, chooses among the masters it hears with the 1588 dataset comparison, and follows only that one. Before the first Announce arrives, any Sync is followed, so a master that sends none still works.
+- A slave parses `Announce`, chooses among the masters it hears with the 1588 dataset comparison, and follows only that one. A master counts after two `Announce` within four of its intervals, and when the chosen one goes quiet the next best takes over at once. Before the first is chosen, any Sync is followed, so a master that sends no `Announce` still works, and `setMasterIdentity()` and `clearMasterIdentity()` go back to that state, with the lock and the path delay dropped; a port that may be master and is not on the air then listens again before it announces. Two such masters at once are not followed: the Sync of the other starts the measurement again.
+- A port that may be master listens first: after `begin()` it says nothing for three to four of its own announce intervals, six to eight seconds by default, unless a master is chosen before. `setBmcaEnabled(false)` has it send from the start.
+- The Announce timeouts have a random part of up to one interval, so that the ports that hear the same master stop do not all take its place at once. `begin()` mixes the clock identity into the seed of the board's `random()`, which would otherwise draw the same numbers on every board. A sketch that calls `randomSeed()` itself has to do it before `begin()`: afterwards it replaces that seed.
+- A port whose `clockClass` is 1 to 127 has a source of time of its own and is never a slave: configured as master and slave, it is `Passive` while a better master is there. One of class 255 is never master.
 - A port configured as master runs the same comparison against its own dataset and falls silent while a better master is on the segment — `getPortState()` reports `Passive` — coming back when that master stops announcing. This is what 1588 asks for, and it means two masters left at the default `priority1` and `clockClass` will settle on one of them by clock identity. A master with a real reference should say so through `setClockClass()`; `setBmcaEnabled(false)` keeps a configured master sending whatever else it hears; on a port configured as master *and* slave it leaves the roles to decide instead, so the port follows whatever master has been chosen, however poor, and announces only while none has been.
 - A master that goes quiet for three of its own intervals takes the lock with it; the clock free-runs at the rate it last learned.
+- When another master is followed, the lock, the path delay and the pair of timestamps measured against the one before are dropped. The lock on an external reference stays, whatever the network does.
+- The `Announce` says the timescale is PTP except for the classes Table 5 gives the ARB one: 13, 14, 58 and 193.
+- A transport of your own passes `parsePTPMessage()` the length the message arrived with, even when it read less of it: a message longer than that is dropped.
 - Outgoing multicast has a TTL of 1, and peer-delay messages go to 224.0.0.107 rather than the default group.
 - Over layer 2, only peer-delay messages go to `01-80-C2-00-00-0E`. Everything else goes to `01-1B-19-00-00-00`, which is what Annex F of 1588 asks for and what a bridge will forward — the peer-delay address is inside the range 802.1D reserves for link-local traffic. A port set to `majorSdoId` 1, which is 802.1AS, keeps every message on `01-80-C2-00-00-0E`, because gPTP is hop by hop.
 - `reset()` no longer zeroes the hardware clock: that happens once, on the first `begin()`.

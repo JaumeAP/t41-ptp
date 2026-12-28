@@ -40,6 +40,8 @@ void StubState::reset()
     millisNow = 0;
     randomValue = 0;
     randomBounds.clear();
+    randomSeeds.clear();
+    onInterrupts = nullptr;
 
     macFilters.clear();
     frameRx.clear();
@@ -47,6 +49,8 @@ void StubState::reset()
     frameReadLens.clear();
     endFrameResult = true;
     frameWriteLimit = -1;
+    readLimit = -1;
+    rxTimestamps = true;
     currentFrame = Datagram{};
     frameUnderConstruction = SentFrame{};
 
@@ -103,6 +107,19 @@ uint32_t random(uint32_t howbig)
         return 0;
     }
     return ptptest::state().randomValue % howbig;
+}
+
+void randomSeed(uint32_t seed)
+{
+    ptptest::state().randomSeeds.push_back(seed);
+}
+
+void interrupts()
+{
+    if (ptptest::state().onInterrupts != nullptr)
+    {
+        ptptest::state().onInterrupts();
+    }
 }
 
 void breakTime(time_t, tmElements_t &tm)
@@ -207,20 +224,34 @@ int EthernetFrameClass::parseFrame()
     return (int)s.currentFrame.data.size();
 }
 
-int EthernetFrameClass::read(unsigned char *buf, size_t len)
+static int readFrom(const std::vector<uint8_t> &data, unsigned char *buf, size_t len)
 {
-    ptptest::StubState &s = ptptest::state();
-    s.frameReadLens.push_back(len);
-    const size_t n = len < s.currentFrame.data.size() ? len : s.currentFrame.data.size();
+    size_t n = len < data.size() ? len : data.size();
+    const int limit = ptptest::state().readLimit;
+    if (limit >= 0 && n > (size_t)limit)
+    {
+        n = (size_t)limit;
+    }
     for (size_t i = 0; i < n; i++)
     {
-        buf[i] = s.currentFrame.data[i];
+        buf[i] = data[i];
     }
     return (int)n;
 }
 
+int EthernetFrameClass::read(unsigned char *buf, size_t len)
+{
+    ptptest::StubState &s = ptptest::state();
+    s.frameReadLens.push_back(len);
+    return readFrom(s.currentFrame.data, buf, len);
+}
+
 bool EthernetFrameClass::timestamp(timespec &tm) const
 {
+    if (!ptptest::state().rxTimestamps)
+    {
+        return false;
+    }
     tm = ptptest::state().currentFrame.timestamp;
     return true;
 }
@@ -353,16 +384,15 @@ int EthernetUDP::parsePacket()
 int EthernetUDP::read(unsigned char *buf, size_t len)
 {
     ptptest::state().udpReadLens.push_back(len);
-    const size_t n = len < packet.size() ? len : packet.size();
-    for (size_t i = 0; i < n; i++)
-    {
-        buf[i] = packet[i];
-    }
-    return (int)n;
+    return readFrom(packet, buf, len);
 }
 
 bool EthernetUDP::timestamp(timespec &tm) const
 {
+    if (!ptptest::state().rxTimestamps)
+    {
+        return false;
+    }
     tm = packetTimestamp;
     return true;
 }

@@ -1,8 +1,9 @@
 #pragma once
 
 // The board's Ethernet driver on fake registers. Time is nanoseconds since the
-// 1588 timer started, and moves only when a test moves it -- or, with
-// accessNs set, by that much at every access to a register that behaves.
+// 1588 timer started, and moves only when a test moves it, when the driver
+// waits (delayNanoseconds) and, with accessNs set, by that much at every access
+// to a register that behaves.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,9 +18,9 @@ int64_t hostNow(void);
 
 // How the timer answers, until the next hostReset(), which has it do all at
 // once. A write lands `landingNs` later, and one made while another is landing
-// is ignored or takes its place; the wrap event comes `eventLagNs` after the
-// wrap. The manual says nothing of any of the three.
-void hostTimerIs(int64_t landingNs, bool ignores, int64_t eventLagNs);
+// ends the program; the wrap event comes `eventLagNs` after the wrap. The
+// manual says nothing of any of the three.
+void hostTimerIs(int64_t landingNs, int64_t eventLagNs);
 
 void hostAdvance(int64_t ns);
 

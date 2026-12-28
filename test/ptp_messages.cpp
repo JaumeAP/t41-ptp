@@ -72,6 +72,10 @@ std::vector<uint8_t> makeResponse(uint8_t messageType, uint16_t sequenceID, Nano
 {
     std::vector<uint8_t> buf(54, 0);
     putHeader(buf, messageType, sequenceID);
+    if (messageType == 3)
+    {
+        buf[6] = 0x02;  // twoStepFlag: a Pdelay_Resp_Follow_Up comes after it
+    }
     putTimestamp(buf, ts);
     uint8_t id[8];
     expectedClockID(id);

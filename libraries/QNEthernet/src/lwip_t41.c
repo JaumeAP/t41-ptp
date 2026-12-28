@@ -1050,7 +1050,9 @@ bool enet_ieee1588_write_timer(const struct timespec *t) {
     // between it and a capture, nor says what a second write does meanwhile:
     // it is written once, and a finished capture is not taken as proof that it
     // has landed. The first wait is what covers that, and the event of an old
-    // wrap being raised a little late
+    // wrap being raised a little late. What this capture reads is not used: it
+    // is here to read back from the peripheral after the write, which only
+    // means something on the board. No host test notices its removal
     capture_timer();
     delayNanoseconds(TIMER_SETTLE_NS);
     ENET_EIR = ENET_EIR_TS_TIMER;

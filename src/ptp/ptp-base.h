@@ -8,6 +8,9 @@
 // dataset comparison of 1588 §9.3, on its own so that the AES67 macOS
 // driver's core can include it without the board coming with it.
 #include "ptp-bmca.h"
+// The masters heard, and the numbers they are timed by: MIN_LOG_INTERVAL,
+// MAX_LOG_INTERVAL and ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS.
+#include "ptp-foreign-masters.h"
 
 // How much this library says on the serial port: 0 silent, 1 the normal
 // messages, 2 and above the detail of every message.
@@ -76,53 +79,30 @@ constexpr int PTP_SYNC_LEN = 44;            // Sync, Delay_Req, Follow_Up
 constexpr int PTP_DELAY_RESP_LEN = 54;      // Delay_Resp, Pdelay_Resp_Follow_Up
 constexpr int PTP_ANNOUNCE_LEN = 64;        // Announce
 
-// The largest seconds value that can be multiplied by a thousand
-// million, have a whole second of nanoseconds added to it, and still
-// fit in an int64_t.
+// The first seconds value a message is not measured with, 2^33, which is the
+// year 2242.
 //
-// The seconds field on the wire is 48 bits, so up to
-// 281474976710655, and multiplied by NS_PER_S that is 2.8e23 against
-// the 9.2e18 an int64_t holds. Overflowing a signed integer is
-// undefined behaviour, not a wrong value, and the value is chosen by
-// whoever sends the packet.
+// A NanoTime cannot hold the 48 bits of the field: multiplied by NS_PER_S they
+// reach 2.8e23 against the 9.2e18 of an int64_t, and overflowing a signed
+// integer is undefined behaviour, with the value chosen by whoever sends the
+// packet. Held at the edge instead, it is not the time that was sent: a
+// Delay_Resp carrying one was taken as a path delay of 146 years.
 //
-// One lower than the largest multiple that fits, because the
-// nanoseconds are added afterwards: at 9223372036 the product leaves
-// 854775807 ns of headroom and the field carries up to 999999999, so
-// the clamp handed the addition an overflow instead of preventing one.
-constexpr NanoTime MAX_SAFE_SECONDS = 9223372035;
+// 2^33 s is 8.6e18 ns and a correctionField is 1.4e14 at most, so below this a
+// timestamp, its corrections and every difference taken from them fit.
+constexpr NanoTime MAX_USABLE_SECONDS = NanoTime{1} << 33;
 
-// Addition that stops at the edges of the type instead of wrapping.
+// The longest path delay that is believed, one second.
 //
-// Every timestamp read off the wire is added to a correctionField read
-// off the same wire, and both are chosen by whoever sends the packet. A
-// timestamp clamped to the top of the range by MAX_SAFE_SECONDS, plus a
-// correctionField of a day and a half -- which is what the 48 bits left
-// of that field after the scaling can say -- overflowed the addition
-// that the clamp had just made safe.
-inline NanoTime addSaturating(NanoTime a, NanoTime b)
-{
-    if (b > 0 && a > std::numeric_limits<NanoTime>::max() - b)
-    {
-        return std::numeric_limits<NanoTime>::max();
-    }
-    if (b < 0 && a < std::numeric_limits<NanoTime>::min() - b)
-    {
-        return std::numeric_limits<NanoTime>::min();
-    }
-    return a + b;
-}
+// A clock set in the middle of an exchange puts half the step into the delay.
+// The filter keeps the smallest sample, which hides that as long as there is a
+// good one; the first exchange has none before it.
+constexpr NanoTime MAX_PATH_DELAY_NS = NS_PER_S;
 
 // The portNumber this implementation announces in every sourcePortIdentity
 // it writes, and the one it expects to see echoed back in the
 // requestingPortIdentity of a response.
 constexpr uint16_t PORT_NUMBER = 1;
-
-// The range 1588 allows for a logMessageInterval carrying a real
-// interval. A Delay_Resp naming anything outside it is not describing a
-// rate this implementation should follow.
-constexpr int8_t MIN_LOG_INTERVAL = -7;
-constexpr int8_t MAX_LOG_INTERVAL = 7;
 
 // The most this library will ever ask the timer to change its rate by,
 // in nanoseconds per second: 100 ppm, which is already three times the
@@ -193,11 +173,6 @@ constexpr unsigned long SYNC_FOLLOW_UP_TIMEOUT_MS = 10;
 // time may be owed the register.
 constexpr unsigned long DELAY_REQUEST_TIMEOUT_MS = 10;
 
-// How many Announce intervals may pass before the master that was chosen
-// counts as gone and the choice is made again.
-constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
-
-
 // Where this port stands, in the terms 1588 uses.
 //
 // A port configured as master used to send whatever else it heard, so two
@@ -207,7 +182,8 @@ constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
 enum class PortState
 {
     Initializing,  // begin() has not run
-    Listening,     // an Announce has been heard but no master chosen yet
+    Listening,     // no master chosen: a slave waits for one, and a port that
+                   // may be master looks first whether there is a better one
     Master,        // this port is the one sending Sync and Announce
     Passive,       // a better master is on the segment; this port is quiet
     Slave          // following the master that was chosen
@@ -311,7 +287,8 @@ public:
     // On by default, which is what 1588 asks for: a master that hears a
     // better one stops sending and becomes Passive. Turning it off keeps
     // a configured master sending whatever else is on the segment, which
-    // is what this library did before the state machine existed.
+    // is what this library did before the state machine existed. It also
+    // sends from begin() on, without listening first.
     //
     // A port configured master AND slave has no comparison to decide
     // from once this is off, so the configured roles decide instead: it
@@ -320,7 +297,9 @@ public:
     void setBmcaEnabled(bool val);
     bool getBmcaEnabled() const { return bmcaEnabled; }
 
-    // Whether an Announce has been heard and a master chosen.
+    // Whether a master has been chosen: the best of those whose Announce has
+    // been heard twice within four of their intervals (IEEE 1588-2008
+    // §9.3.2.5), as long as it goes on announcing.
     //
     // Announce was sent but never received: nothing parsed message type
     // 11, so there was no dataset to compare, no best master to choose
@@ -328,7 +307,7 @@ public:
     // both drove this clock, one exchange each, and any device at all
     // could pretend to be one.
     //
-    // Until the first Announce arrives, a Sync from anywhere is still
+    // Until the first master is chosen, a Sync from anywhere is still
     // followed: a setup whose master sends no Announce keeps working.
     bool hasSelectedMaster() const { return masterSelected; }
     const MasterDataset &getSelectedMaster() const { return selectedMaster; }
@@ -492,6 +471,10 @@ protected:
     virtual void sendPTPMessage(const uint8_t *buf, int size, bool generalMessage,
                                 bool peerAddress)=0;
     
+    // `size` is the length of the datagram as it arrived. A transport that
+    // reads less of a long one still passes the whole length: messageLength
+    // is checked against it. Nothing past octet PTP_ANNOUNCE_LEN is read, so
+    // `buf` has to hold the first PTP_ANNOUNCE_LEN octets, or all of them.
     void parsePTPMessage(const uint8_t *buf, int size, const timespec &recv_ts);
 
 public:
@@ -534,7 +517,13 @@ private:
     // and so whether the Sync is allowed anywhere near it.
     bool externalReferenceLive() const;
 
+    // Whether the clock that sent the message is the pinned one, or none is.
+    bool fromPinnedMaster(const uint8_t *buf) const;
     void parseAnnounceMessage(const uint8_t *buf);
+    void followBestMaster();
+    void startChoosingAgain();
+    void forgetParent();
+    void forgetDelay();
     MasterDataset ownDataset() const;
     void updatePortState();
 
@@ -569,15 +558,12 @@ private:
     // timestamp takes it. Run before anything that could send, and again
     // after anything that did.
     void serviceTxTimestamps();
-    // Gives up the request in flight, and with it the half of an exchange
-    // that would otherwise wait to be paired with the next one's.
-    void abandonDelayRequest();
     // Whether the one transmit timestamp the hardware holds is already
     // owed to something. Only one message at a time may be waiting for
     // it: anything else sent meanwhile would take it.
     bool txTimestampOwed() const
     {
-        return peerResponsePending || syncFollowUpPending || delayRequestPending;
+        return peerResponsePending || syncFollowUpPending || delayExchange.departureAwaited;
     }
     void followUpMessage(const timespec &send_ts, uint16_t sequenceID);
     void delayResponseMessage(const uint8_t *request_buf, uint16_t sequenceID, const timespec &request_recv_ts);
@@ -587,19 +573,22 @@ private:
     // belong to the Sync path: the external reference keeps its own pair
     // and used to borrow those, which is why it could not be told apart
     // from a Sync in the first place.
-    // Answers what the clock was moved by, which is what the local
-    // timestamp of this measurement has to move by so that the next step
-    // is measured against where the clock now is. Zero in every mode that
-    // did not correct the offset. Each caller owns a different local
-    // timestamp, so applying it is the caller's: this used to write t2
-    // itself, which is the Sync path's and nobody else's.
-    NanoTime updateController(NanoTime refDiff, NanoTime localDiff);
+    // Answers what the servo decided. A step has been applied by then, to
+    // the clock and to every timestamp read off it: see stepClock(). What is
+    // left to the rate has not, and when stepClock is false the caller has
+    // to add offsetCorrectionNs to its own local timestamp, so that the next
+    // one is measured against where the clock will be. The two callers own a
+    // different one each.
+    t41ptp::ServoOutcome updateController(NanoTime refDiff, NanoTime localDiff);
     void updateDelay();
     void resetServo();
     void adjustFrequency(double nsps);
+    void stepClock(NanoTime step);
     bool recordDelaySample(NanoTime delay);
     NanoTime filteredDelay() const;
     static unsigned long logIntervalToMillis(int8_t logInterval);
+    static unsigned long announceTimeoutMillis(unsigned long intervalMillis);
+    void seedRandom() const;
     unsigned long syncReceiptTimeoutMillis() const;
     void syncReceiptLost();
     void updateTimer();
@@ -610,11 +599,9 @@ private:
     void updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow, NanoTime localLast);
 
     // Zero until reset() fills it from the MAC. It used to be whatever the
-    // memory held: a port that announced before begin() -- which a sketch can
-    // do, nothing stops it -- put indeterminate bytes on the wire as its own
-    // clock identity, and compared incoming identities against them. Zero is
-    // not a valid identity either, but it is the same wrong answer every time
-    // and it is one a reader can recognise.
+    // memory held, and getClockIdentity() before begin() said so. Zero is not
+    // a valid identity either, but it is the same wrong answer every time and
+    // it is one a reader can recognise.
     uint8_t clockID[8] = {0};
     bool initialised=false;
 
@@ -651,44 +638,102 @@ private:
     // otherwise followed. ProfileSettings already defaulted to 1.
     int8_t logAnnounceInterval = 1;
     uint16_t delayRequestSequenceID = 0;
-    uint16_t syncSequenceID=0;
     uint16_t syncServerSequenceID = 0;
     uint16_t announceServerSequenceID = 0;
 
-    // Where the current Sync exchange stands.
+    // What the port holds of the Sync it follows: the pair under way, and the
+    // times of the pair before it.
     //
-    // These two used to be read off syncSequenceID and followUpSequenceID,
-    // which were zeroed once the pair had been seen and so served as both
-    // the sequence number and the flag. Kept apart, syncSequenceID now only
-    // says which Sync a Follow_Up has to match.
-    //
-    // syncCycleActive: a Sync has arrived whose Follow_Up has not.
-    // syncPairMatched: a matching pair is waiting for its Delay_Req.
-    bool syncCycleActive = false;
-    bool syncPairMatched = false;
+    // One object, so that forgetting it is an assignment. It was a dozen
+    // members, cleared by lists that did not agree on which.
+    struct SyncExchange
+    {
+        // A Sync has arrived whose Follow_Up has not.
+        bool followUpAwaited = false;
+        // T1 and T2 are there and the servo has not had them.
+        bool pairUpdated = false;
+        // The same pair, still waiting for its Delay_Req.
+        bool requestDue = false;
+        // The pair before it can be measured against.
+        bool lastValid = false;
 
-    // The Delay_Req (or Pdelay_Req) still waiting for its answer.
-    //
-    // Nothing tied a response to a request before: any Delay_Resp carrying
-    // our clock identity set T4, whatever its sequence ID. A duplicate, or
-    // the late answer to an earlier request, therefore landed in the
-    // current exchange and produced a delay measured across two different
-    // round trips.
-    uint16_t outstandingRequestSequenceID = 0;
-    bool requestOutstanding = false;
-    bool delayResponseSeen = false;
+        // Which Sync a Follow_Up has to match, and the port it came from.
+        //
+        // With no master chosen a Sync is taken from anybody, and its
+        // Follow_Up was matched by the sequence ID alone: T1 of one master
+        // went with T2 of another's Sync. The two are one message in two
+        // halves, from one port (IEEE 1588-2008 §7.3.7 and §9.5.4).
+        uint16_t sequenceID = 0;
+        uint8_t source[10] = {0};
+        // The correctionField of the Sync, taken off together with that of
+        // the Follow_Up (§11.2).
+        NanoTime correction = 0;
 
-    // The sourcePortIdentity of the Pdelay_Resp now waiting for its
-    // Follow_Up.
+        NanoTime t1 = -1;
+        NanoTime t1last = -1;
+        NanoTime t2 = -1;
+        NanoTime t2last = -1;
+        // T2 of the Sync whose Follow_Up has not come.
+        NanoTime t2new = -1;
+        // What the servo is about to correct of the offset measured with t2,
+        // by rate and not by a step. t2 is what the timer read and moves only
+        // when the timer is stepped; the next pair takes this off as well.
+        NanoTime fineCorrection = 0;
+    };
+    SyncExchange syncExchange;
+
+    // The Delay_Req or Pdelay_Req under way and what has come back for it.
     //
-    // The two halves of a peer-delay answer were tied to each other by
-    // the sequence ID and by our own requestingPortIdentity alone, both
-    // of which are in the Pdelay_Resp for anyone on the segment to read.
-    // Any other device could therefore send the Follow_Up: T5 came from
-    // it, T4 from the real peer, and the link delay was the difference
-    // between two clocks that had never met. 1588 clause 11.4.3 pairs
-    // them by the responder's own identity, which is what this holds.
-    uint8_t peerResponderIdentity[10] = {0};
+    // One object for the same reason. A request starts from an empty one, so
+    // that nothing of the exchange before is paired with it.
+    struct DelayExchange
+    {
+        // The request still waits for its answer.
+        //
+        // Nothing tied a response to a request before: any Delay_Resp
+        // carrying our clock identity set T4, whatever its sequence ID. A
+        // duplicate, or the late answer to an earlier request, therefore
+        // landed in the current exchange and produced a delay measured across
+        // two different round trips.
+        bool answerAwaited = false;
+        // The Pdelay_Resp has come and its Follow_Up has not.
+        bool followUpAwaited = false;
+        // The hardware owes the request its T3, until the time given. The
+        // same one at a time as the two answers below.
+        bool departureAwaited = false;
+        unsigned long departureDeadlineMillis = 0;
+
+        uint16_t sequenceID = 0;
+        // End to end, the port whose Sync the request is measured against, and
+        // so the only one whose Delay_Resp completes it.
+        uint8_t master[10] = {0};
+        // Peer to peer, the port that sent the Pdelay_Resp.
+        //
+        // The two halves of a peer-delay answer were tied to each other by
+        // the sequence ID and by our own requestingPortIdentity alone, both
+        // of which are in the Pdelay_Resp for anyone on the segment to read.
+        // Any other device could therefore send the Follow_Up: T5 came from
+        // it, T4 from the real peer, and the link delay was the difference
+        // between two clocks that had never met. 1588 clause 11.4.3 pairs
+        // them by the responder's own identity, which is what this holds.
+        uint8_t responder[10] = {0};
+
+        // T1 and T2 as they stood when the request went out. The path delay
+        // is worked out from those, not from whatever they have become by the
+        // time the answer arrives: with the request paced, an answer can
+        // cross a Sync.
+        NanoTime t1 = -1;
+        NanoTime t2 = -1;
+        NanoTime t3 = -1;
+        NanoTime t4 = -1;
+        NanoTime t5 = -1;
+        NanoTime t6 = -1;
+        bool t3updated = false;
+        bool t4updated = false;
+        bool t5updated = false;
+        bool t6updated = false;
+    };
+    DelayExchange delayExchange;
 
     // The rate the master asks for its Delay_Req messages at, taken from
     // the logMessageInterval of the Delay_Resp, and when the next one is
@@ -701,61 +746,48 @@ private:
     int8_t logMinDelayReqInterval = 0;
     unsigned long nextDelayRequestMillis = 0;
 
-    // When the last Sync arrived and the interval the master says it sends
-    // them at, which together say when to stop believing the lock.
     PortState portState = PortState::Initializing;
     bool bmcaEnabled = true;
 
+    t41ptp::ForeignMasterTable foreignMasters;
     MasterDataset selectedMaster;
     bool masterSelected = false;
 
-    // Whether any Announce has ever been heard on this port.
+    // Whether a port that may be master is still in its first listening, and
+    // since when.
+    //
+    // It used to be Master as soon as begin() returned, and drove whoever was
+    // on the segment until the Announce of a better clock arrived. IEEE
+    // 1588-2008 §9.2.5 has it listen until a master is chosen or the Announce
+    // receipt timeout runs out.
+    bool listening = false;
+    unsigned long listeningSinceMillis = 0;
+    // For how long, drawn when it starts.
+    unsigned long listeningMillis = 0;
+
+    // Whether a master has ever been chosen on this port.
     //
     // Before the first one, a Sync from anywhere is followed: a master
     // that sends no Announce is still a master. After it, the choice is
     // required -- releasing a master that has gone quiet must not reopen
     // the port to everyone, which is what dropping the selection alone
     // did.
-    bool announceHeard = false;
+    bool masterEverSelected = false;
 
     // An identity the caller has pinned, if any.
     bool masterIdentityPinned = false;
     uint8_t pinnedMasterIdentity[8] = {0};
-    int8_t logAnnounceIntervalFromMaster = 0;
-    unsigned long lastAnnounceMillis = 0;
 
+    // When the last Sync arrived and the interval the master says it sends
+    // them at, which together say when to stop believing the lock.
     int8_t logSyncIntervalFromMaster = 0;
     unsigned long lastSyncMillis = 0;
     bool syncReceiptValid = false;
-    NanoTime t1=-1;
-    NanoTime t1last = -1;
-    NanoTime t2 = -1;
-    NanoTime t2last = -1;
-    NanoTime t2new = -1;
-    NanoTime t3 = -1;
-    NanoTime t4 = -1;
-    NanoTime t5 = -1;
-    NanoTime t6 = -1;
-
-    // T1 and T2 as they stood when the Delay_Req went out. The path delay
-    // is worked out from those, not from whatever T1 and T2 have become
-    // by the time the answer arrives: with the request paced, an answer
-    // can now cross a Sync.
-    NanoTime requestT1 = -1;
-    NanoTime requestT2 = -1;
 
     // Whether a path delay has ever been measured. Nothing can be said
     // about the offset before that.
     bool delayValid = false;
 
-    bool t1updated=false;
-    bool t2updated=false;
-    bool t3updated=false;
-    bool t4updated=false;
-    bool t5updated=false;
-    bool t6updated=false;
-    bool t1lastvalid=false;
-    bool t2lastvalid=false;
     volatile bool ppsupdated=false;
 
     // The pair the external reference last delivered.
@@ -812,11 +844,6 @@ private:
     bool syncFollowUpPending = false;
     uint16_t syncFollowUpSequenceID = 0;
     unsigned long syncFollowUpDeadlineMillis = 0;
-
-    // A Delay_Req or Pdelay_Req whose T3 is still waiting for the
-    // transmit timestamp. The same one at a time as the two above.
-    bool delayRequestPending = false;
-    unsigned long delayRequestDeadlineMillis = 0;
 
     // The window the delay minimum is taken over.
     NanoTime delaySamples[MAX_DELAY_FILTER_SAMPLES] = {0};

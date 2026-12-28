@@ -13,6 +13,8 @@
 
 #include <TimeLib.h>
 
+#include <cstring>
+
 #include "ptp-base.h"
 
 // How much this library says on the serial port. Compile-time, so a
@@ -26,8 +28,11 @@ void printTime(const NanoTime t);
 // timespec from the transport, a NanoTime for the arithmetic, and the ten
 // bytes of a PTP timestamp on the wire.
 NanoTime timespecToNanoTime(const timespec &tm);
-NanoTime bufferToNanoTime(const uint8_t *buf);
 void nanoTimeToTimespec(const NanoTime t, timespec &tm);
+
+// The Timestamp of a message, where every one of them has it, or false when it
+// is not one to measure with: see MAX_USABLE_SECONDS.
+bool readTimestamp(const uint8_t *buf, NanoTime &t);
 
 // The correctionField of the common header: 48 bits of nanoseconds and 16 of
 // sub-nanoseconds, which a transparent clock adds its residence time to.
@@ -36,3 +41,26 @@ void copyCorrectionField(const uint8_t *src, uint8_t *dst);
 
 // The ten bytes of a PTP timestamp, written from a timespec.
 void timespecToBuffer(const timespec &tm, uint8_t *buf);
+
+// A portIdentity is the eight bytes of a clockIdentity and two of a port
+// number. Every message has one, that of the port that sent it, and the answers
+// to a request have that of the port that asked.
+inline const uint8_t *sourcePort(const uint8_t *buf)
+{
+    return buf + 20;
+}
+
+inline const uint8_t *requestingPort(const uint8_t *buf)
+{
+    return buf + 44;
+}
+
+inline bool sameClock(const uint8_t *a, const uint8_t *b)
+{
+    return std::memcmp(a, b, 8) == 0;
+}
+
+inline bool samePort(const uint8_t *a, const uint8_t *b)
+{
+    return std::memcmp(a, b, 10) == 0;
+}

@@ -131,7 +131,14 @@ void PTPBase::announceMessage()
     initPTPMessage(buf, size, type, announceServerSequenceID++, control);
     // flagField octet 1, bit by bit: leap61, leap59, currentUtcOffsetValid,
     // PTPTimescale, timeTraceable, frequencyTraceable.
-    buf[7] = 0x08
+    //
+    // The timescale is what the clockClass says it is: ARB for an
+    // application-specific source, 13, its holdover, 14, and what 14 degrades
+    // to, 58 and 193 (IEEE 1588-2008 §7.6.2.4, Table 5). The flag was set for
+    // those as well, and told a slave that such a time of day was TAI.
+    const bool arbitraryTimescale =
+        clockClass == 13 || clockClass == 14 || clockClass == 58 || clockClass == 193;
+    buf[7] = (arbitraryTimescale ? 0x00 : 0x08)
            | (leap61 ? 0x01 : 0x00)
            | (leap59 ? 0x02 : 0x00)
            | (utcOffsetValid ? 0x04 : 0x00)
@@ -184,12 +191,12 @@ void PTPBase::syncMessage()
         serviceSyncFollowUp();
         syncFollowUpPending = false;
     }
-    if (delayRequestPending)
+    if (delayExchange.departureAwaited)
     {
         serviceDelayRequestTimestamp();
-        if (delayRequestPending)
+        if (delayExchange.departureAwaited)
         {
-            abandonDelayRequest();
+            delayExchange = DelayExchange();
         }
     }
     constexpr uint16_t size = 44;
@@ -304,37 +311,30 @@ bool PTPBase::delayRequestMessage()
     armTxTimestamp();
     // A Pdelay_Req belongs on the peer-delay group; a Delay_Req does not.
     sendPTPMessage(buf,size,false,p2p);
-    outstandingRequestSequenceID = delayRequestSequenceID;
-    requestOutstanding = true;
-    delayResponseSeen = false;
-    requestT1 = t1;
-    requestT2 = t2;
-    delayRequestSequenceID++;
+    // Nothing of the exchange before. The T3 of a request nobody answered
+    // stayed, and was paired with the answer to this one.
+    delayExchange = DelayExchange();
+    delayExchange.sequenceID = delayRequestSequenceID++;
+    delayExchange.answerAwaited = true;
+    delayExchange.t1 = syncExchange.t1;
+    delayExchange.t2 = syncExchange.t2;
+    for (int i = 0; i < 10; i++)
+    {
+        delayExchange.master[i] = syncExchange.source[i];
+    }
 
     // T3 is collected from update(), not waited for here. See
     // DELAY_REQUEST_TIMEOUT_MS.
-    delayRequestPending = true;
-    delayRequestDeadlineMillis = millis() + DELAY_REQUEST_TIMEOUT_MS;
+    delayExchange.departureAwaited = true;
+    delayExchange.departureDeadlineMillis = millis() + DELAY_REQUEST_TIMEOUT_MS;
     return true;
-}
-
-// The answer to the request goes with it: a T4 with no T3 of its own
-// would wait to be paired with whatever T3 the next exchange produces,
-// and the delay would come out of two different round trips.
-void PTPBase::abandonDelayRequest()
-{
-    delayRequestPending = false;
-    requestOutstanding = false;
-    delayResponseSeen = false;
-    t4updated = false;
-    t6updated = false;
 }
 
 // Takes the departure time of the request just sent, or gives the
 // exchange up when the hardware never posts it.
 void PTPBase::serviceDelayRequestTimestamp()
 {
-    if (!delayRequestPending)
+    if (!delayExchange.departureAwaited)
     {
         return;
     }
@@ -342,13 +342,15 @@ void PTPBase::serviceDelayRequestTimestamp()
     struct timespec send_ts;
     if (!qindesign::network::EthernetIEEE1588.readAndClearTxTimestamp(send_ts))
     {
-        if ((long)(millis() - delayRequestDeadlineMillis) >= 0)
+        if ((long)(millis() - delayExchange.departureDeadlineMillis) >= 0)
         {
-            abandonDelayRequest();
+            // The answer goes with the request: a T4 with no T3 of its own
+            // would wait to be paired with the T3 of the next one.
+            delayExchange = DelayExchange();
         }
         return;
     }
-    delayRequestPending = false;
+    delayExchange.departureAwaited = false;
     setT3(timespecToNanoTime(send_ts));
 }
 

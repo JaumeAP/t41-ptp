@@ -119,7 +119,8 @@ bool l2PTP::readFrame()
     const int wanted = bufferSize < L2_RECV_BUF_LEN ? bufferSize : L2_RECV_BUF_LEN;
     const int frameSize =
         qindesign::network::EthernetFrame.read(frameBuffer, static_cast<size_t>(wanted));
-    if (frameSize < 14)
+    // All that was asked for, or part of the buffer is the frame before.
+    if (frameSize != wanted || frameSize < 14)
     {
         return true;
     }
@@ -157,10 +158,18 @@ bool l2PTP::readFrame()
         return true;
     }
 
+    // Without the time it arrived at there is nothing to measure, and recv_ts
+    // would be whatever the stack held.
     timespec recv_ts;
-    EthernetFrame.timestamp(recv_ts);
+    if (!EthernetFrame.timestamp(recv_ts))
+    {
+        return true;
+    }
 
-    parsePTPMessage(&frameBuffer[payloadStart], frameSize - payloadStart, recv_ts);
+    // The length the payload arrived with, which is what the message's own
+    // length is checked against.
+    static_assert(L2_RECV_BUF_LEN >= 18 + PTP_ANNOUNCE_LEN, "parsePTPMessage reads this far");
+    parsePTPMessage(&frameBuffer[payloadStart], bufferSize - payloadStart, recv_ts);
     return true;
 }
 

@@ -298,11 +298,14 @@ void loop()
   // given it. As master: on air, either disciplined by the reference or,
   // with no reference at all, free-running on its own crystal, which is
   // what a master with nothing to follow is -- the lock count means
-  // nothing there. As slave: locked to a master still being heard.
+  // nothing there. As slave: locked to a master still being heard. Passive:
+  // locked to its own reference, which is still arriving, and ready to take
+  // over from the better one. The lock count alone does not say that it is.
   const bool freeRunning = noPPSCount >= NO_REFERENCE_TICKS;
   const PortState state = ptp.getPortState();
   const bool working =
       (state == PortState::Master && (freeRunning || ptp.getLockCount() > 5)) ||
+      (state == PortState::Passive && !freeRunning && ptp.getLockCount() > 5) ||
       (state == PortState::Slave && ptp.getLockCount() > 5 && ptp.isSyncReceiptValid());
   digitalWrite(13, working ? HIGH : LOW);
 

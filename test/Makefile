@@ -15,24 +15,29 @@ CXX ?= c++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -O0 -g -I stubs -I ../src \
             -DAES67_DELAY_REQ_FIXTURE='"fixtures/aes67-delayreq.txt"'
 
-# Set by CI to -Werror. A warning that only appears on another compiler
-# should fail there, not be argued about later.
+# Set to -Werror by the gate, scripts/gate.sh, here and in CI. A warning that
+# only appears on another compiler should fail there, not be argued about later.
 EXTRA_CXXFLAGS ?=
 
 # PlatformIO, for the board target only. Nothing else here needs it.
 PIO ?= pio
 
 BIN = t41-ptp-test
-SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp ../src/ptp/ptp-discipline.cpp \
-      ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
-      ../src/ptp/ptp-servo.cpp ../src/ptp/l2ptp.cpp ../src/ptp/l3ptp.cpp \
-      stubs/stubs.cpp ptp_messages.cpp test_ptp_base.cpp test_transport.cpp \
-      test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
+QNE = ../libraries/QNEthernet/src
+
+# The library, all of it, and every header a program here is built from. Above
+# the first rule that names them: make reads the prerequisites of a rule as it
+# comes to it, and an HDR defined further down was empty there.
+PTP_SRC = $(sort $(wildcard ../src/ptp/*.cpp))
+HDR = $(wildcard ../src/*.h ../src/ptp/*.h *.h stubs/*.h driver/*.h driver/util/*.h) \
+      $(QNE)/internal/ieee1588_seconds.h
+
+SRC = $(PTP_SRC) stubs/stubs.cpp ptp_messages.cpp test_ptp_base.cpp test_transport.cpp \
+      test_foreign_masters.cpp test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
 
 # The Ethernet driver itself, on the fake registers of driver/. It is C, and
 # written for 32 bits and another compiler's warnings, so it has its own rule;
 # -isystem keeps the warnings to what driver/ holds.
-QNE = ../libraries/QNEthernet/src
 DRIVER_FLAGS = -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O0 -g \
                -DARDUINO_TEENSY41 -DLWIP_STATS=0 -I driver -isystem $(QNE)
 DRIVER_OBJ = $(BIN)-driver.o $(BIN)-lwip.o
@@ -54,10 +59,7 @@ run: $(BIN)
 # bytes by Tests/TestPTPT41Interop.cpp. Regenerate after any change to what
 # goes on the wire, and commit the result -- the driver's test reads the file,
 # not this program.
-FIXTURE_SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp \
-              ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-parse.cpp \
-              ../src/ptp/ptp-send.cpp ../src/ptp/ptp-servo.cpp \
-              stubs/stubs.cpp ptp_messages.cpp gen_interop_fixture.cpp
+FIXTURE_SRC = $(PTP_SRC) stubs/stubs.cpp ptp_messages.cpp gen_interop_fixture.cpp
 
 fixtures/t41-master.txt: $(FIXTURE_SRC) $(HDR)
 	@mkdir -p fixtures
@@ -102,33 +104,35 @@ cppcheck:
 #   make fuzz              the deterministic driver, everywhere
 #   make fuzz ITER=1000000 longer
 #   make fuzz-libfuzzer    coverage-guided, needs a clang with the fuzzer runtime
-FUZZ_SRC = fuzz/fuzz_parse.cpp ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp \
-           ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
-           ../src/ptp/ptp-servo.cpp stubs/stubs.cpp ptp_messages.cpp
+FUZZ_SRC = fuzz/fuzz_parse.cpp $(PTP_SRC) stubs/stubs.cpp ptp_messages.cpp
 FUZZ_FLAGS = -std=c++17 -Wall -Wextra -O1 -g -I stubs -I ../src -I .
 ITER ?= 200000
 FUZZ_TIME ?= 60
 
 fuzz:
-	$(CXX) $(FUZZ_FLAGS) -fsanitize=address,undefined $(FUZZ_SRC) -o t41-ptp-fuzz
+	$(CXX) $(FUZZ_FLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	  $(FUZZ_SRC) -o t41-ptp-fuzz
 	./t41-ptp-fuzz $(ITER)
 	@rm -f t41-ptp-fuzz
 
 fuzz-libfuzzer:
-	@$(CXX) $(FUZZ_FLAGS) -DFUZZ_LIBFUZZER -fsanitize=fuzzer,address,undefined \
-	  $(FUZZ_SRC) -o t41-ptp-fuzz-guided 2> /dev/null || \
-	  { echo "SKIP: this compiler has no libFuzzer runtime"; exit 0; }
-	@test -x t41-ptp-fuzz-guided || exit 0; \
-	  mkdir -p fuzz/corpus && \
-	  ./t41-ptp-fuzz-guided fuzz/corpus -max_total_time=$(FUZZ_TIME) -max_len=4096 \
-	    -print_final_stats=1
+	$(CXX) $(FUZZ_FLAGS) -DFUZZ_LIBFUZZER -fsanitize=fuzzer,address,undefined \
+	  -fno-sanitize-recover=undefined $(FUZZ_SRC) -o t41-ptp-fuzz-guided
+	@mkdir -p fuzz/corpus
+	./t41-ptp-fuzz-guided fuzz/corpus -max_total_time=$(FUZZ_TIME) -max_len=4096 \
+	  -print_final_stats=1
 	@rm -f t41-ptp-fuzz-guided
 
 # Line coverage of the library, from the host tests. Not a gate: it is a number
 # to look at when deciding what to test next, and a threshold nobody chose is a
 # number people learn to ignore.
 GCOV ?= $(if $(shell command -v xcrun),xcrun llvm-cov gcov,gcov)
-coverage: $(DRIVER_OBJ)
+#
+# The driver is built afresh: objects left by a sanitizer build do not link here,
+# and any left here would not say what they were built with.
+coverage:
+	@rm -f $(DRIVER_OBJ)
+	@$(MAKE) $(DRIVER_OBJ) EXTRA_CXXFLAGS=
 	@rm -rf coverage && mkdir -p coverage
 	$(CXX) $(CXXFLAGS) --coverage -o t41-ptp-coverage $(SRC) $(DRIVER_OBJ)
 	./t41-ptp-coverage > /dev/null
@@ -138,15 +142,8 @@ coverage: $(DRIVER_OBJ)
 	  END { total = hit + miss; \
 	        if (total == 0) { print "coverage: nothing measured"; exit 1 } \
 	        printf "coverage: %d/%d lines of src/ptp, %.1f%%\n", hit, total, 100 * hit / total }' \
-	  coverage/ptp-base.cpp.gcov coverage/ptp-config.cpp.gcov \
-	  coverage/ptp-discipline.cpp.gcov coverage/ptp-parse.cpp.gcov \
-	  coverage/ptp-send.cpp.gcov coverage/ptp-servo.cpp.gcov \
-	  coverage/l2ptp.cpp.gcov coverage/l3ptp.cpp.gcov
+	  $(PTP_SRC:../src/ptp/%=coverage/%.gcov)
 	@rm -f t41-ptp-coverage *.gcda *.gcno
-
-HDR = stubs/Arduino.h stubs/QNEthernet.h stubs/TimeLib.h stubs/stub_state.h \
-      ptp_messages.h test_harness.h driver/lwip_t41_host.h $(QNE)/internal/ieee1588_seconds.h \
-      ../src/ptp/ptp-base.h ../src/ptp/ptp-servo.h ../src/ptp/l2ptp.h ../src/ptp/l3ptp.h
 
 $(BIN): $(SRC) $(HDR) $(DRIVER_OBJ)
 	$(CXX) $(CXXFLAGS) $(EXTRA_CXXFLAGS) -o $@ $(SRC) $(DRIVER_OBJ)
@@ -159,8 +156,8 @@ $(BIN)-driver.o: driver/lwip_t41_host.c driver/lwip_t41_host.h driver/core_pins.
 $(BIN)-lwip.o: driver/lwip_none.c
 	$(CC) $(DRIVER_FLAGS) $(EXTRA_CXXFLAGS) -c -o $@ $<
 
-# The same build CI runs: a change that only compiles against the host
-# stubs cannot pass unnoticed. An .ino gets its prototypes from the
+# A change that only compiles against the host stubs cannot pass this one. No
+# workflow runs it: scripts/gate.sh --board does. An .ino gets its prototypes from the
 # Arduino preprocessor; the .cpp handed to PlatformIO needs them written
 # out.
 board: ../ci/src/main.cpp
