@@ -1,8 +1,8 @@
 # PTPNode
 
-One sketch, flashed to every board on the segment. Each node announces itself and
-follows a better clock instead of going quiet when one turns up, so which of the
-two roles it is playing at any moment is the best master clock algorithm's answer
+One sketch, flashed to every board on the segment. Each node announces itself and,
+unless it has a reference of its own, follows a better clock instead of going
+quiet when one turns up, so which of the two roles it is playing at any moment is the best master clock algorithm's answer
 rather than a compile-time choice. Two boards running this file unchanged, one of
 them wired to a reference, settle on the one with the reference.
 
@@ -58,7 +58,16 @@ frequency that reference taught it and drifts from there with temperature, which
 makes it better than one that was never disciplined at all. A minute later it is
 not, and the announcement stops saying so.
 
-`timeSource` stays at `INTERNAL_OSCILLATOR`.
+`timeSource` moves with it: `OTHER` for 13 and 14, `INTERNAL_OSCILLATOR` for 248.
+The timescale does as well. The library announces 13 and 14 without the
+ptpTimescale flag, as Table 5 has it, because the time of day they carry is not
+TAI.
+
+At 13 and 14 the node does not follow anybody. IEEE 1588 makes a clock of class 1
+to 127 step aside for a better one and keep its own time (`passive`), where one at
+248 becomes its slave. And the first seconds after a start are `listening`, three
+announce intervals of it, before a node with nobody better on the segment goes on
+the air.
 
 ## The state line
 

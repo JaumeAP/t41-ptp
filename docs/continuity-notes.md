@@ -13,8 +13,7 @@ every other branch and the eleven pull requests offered upstream were deleted on
 the objects were pruned. Nothing about *why* a line looks the way it does survives in `git log`:
 the comment at the fix site is the only record, which is why every fix carries one.
 
-**Verification.** `make -C test EXTRA_CXXFLAGS=-Werror` — 887 checks, and CI builds with the
-same flag. `make -C test board` builds the example for the board through PlatformIO; run it
+**Verification.** `make -C test EXTRA_CXXFLAGS=-Werror`, and CI builds with the same flag. `make -C test board` builds the example for the board through PlatformIO; run it
 locally on the Mac, never in a macOS CI job. Both pass as of this handoff.
 
 ## Open
@@ -30,10 +29,11 @@ locally on the Mac, never in a macOS CI job. Both pass as of this handoff.
    raises the rate eightfold without touching `KP`, `KI` or `KF`. Not fixed: the candidates are
    scaling the gains with the interval, filtering the drift term, or requiring a persistent
    drift before entering frequency mode. Confirming any of it means writing the loopback again.
-2. **Two decisions flip after ~49.7 days of silence**, when the 32-bit `millis()` wraps:
-   `externalReferenceLive()` reports the PPS live for 3 s after that long without an edge, and
-   `filteredDelay()` can take a sample that old as fresh if measuring resumes. Every other time
-   comparison is a difference and survives the wrap; verified against the board's types.
+2. **One decision flips after ~49.7 days of silence**, when the 32-bit `millis()` wraps:
+   `filteredDelay()` can take a sample that old as fresh if measuring resumes. A Delay_Req not
+   due for 24.8 days is also taken as due later, up to as long again. Every other time comparison
+   is a difference and survives the wrap; the reference input and the foreign masters are
+   forgotten long before.
 3. **Nothing has ever run on hardware.** No board execution, no PPS input, no interoperability
    with another implementation, no measured synchronisation accuracy. The board build compiles
    and links; that is all it says.

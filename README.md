@@ -133,14 +133,19 @@ It needs PlatformIO on the path (`PIO=` overrides the command). Nothing it produ
 
 ## What this fork changed
 
-The implementation was audited five times and the findings fixed. The changes that alter behaviour rather than merely fixing a defect:
+The implementation was audited six times and the findings fixed. [docs/differences-from-upstream.md](docs/differences-from-upstream.md) lists every correction, with the clause of the standard where there is one. The changes that alter behaviour rather than merely fixing a defect:
 
 - The clock is corrected on every Sync pair, against the path delay measured most recently, and the `Delay_Req` follows the interval the master announces instead of going out once per Sync.
 - Peer delay runs between neighbours and not off the synchronisation tree: a port measuring the delay peer to peer sends its `Pdelay_Req` on its own interval, in whatever state it is in and whether or not any Sync is arriving, and `setLogMinDelayReqInterval()` is what sets that interval — there is no master to name one, and the `Pdelay_Resp` carries `0x7f` where the end-to-end answer carries a rate. It used to be armed by a matched Sync pair, like the end-to-end request, so a peer-delay master never measured its link at all and a slave did not until a master turned up.
 - The path delay is the minimum of the last eight measurements rather than the last one. `setDelayFilterLength(1)` restores the old behaviour.
-- A slave parses `Announce`, chooses among the masters it hears with the 1588 dataset comparison, and follows only that one. Before the first Announce arrives, any Sync is followed, so a master that sends none still works.
+- A slave parses `Announce`, chooses among the masters it hears with the 1588 dataset comparison, and follows only that one. A master counts after two `Announce` within four of its intervals, and when the chosen one goes quiet the next best takes over at once. Before the first is chosen, any Sync is followed, so a master that sends no `Announce` still works.
+- A port that may be master listens first: after `begin()` it says nothing for three of its own announce intervals, six seconds by default, unless a master is chosen before. `setBmcaEnabled(false)` has it send from the start.
+- A port whose `clockClass` is 1 to 127 has a source of time of its own and is never a slave: configured as master and slave, it is `Passive` while a better master is there. One of class 255 is never master.
 - A port configured as master runs the same comparison against its own dataset and falls silent while a better master is on the segment — `getPortState()` reports `Passive` — coming back when that master stops announcing. This is what 1588 asks for, and it means two masters left at the default `priority1` and `clockClass` will settle on one of them by clock identity. A master with a real reference should say so through `setClockClass()`; `setBmcaEnabled(false)` keeps a configured master sending whatever else it hears; on a port configured as master *and* slave it leaves the roles to decide instead, so the port follows whatever master has been chosen, however poor, and announces only while none has been.
 - A master that goes quiet for three of its own intervals takes the lock with it; the clock free-runs at the rate it last learned.
+- When another master is followed, the lock, the path delay and the pair of timestamps measured against the one before are dropped.
+- The `Announce` says the timescale is PTP except for the classes Table 5 gives the ARB one: 13, 14, 58 and 193.
+- A transport of your own passes `parsePTPMessage()` the length the message arrived with, even when it read less of it: a message longer than that is dropped.
 - Outgoing multicast has a TTL of 1, and peer-delay messages go to 224.0.0.107 rather than the default group.
 - Over layer 2, only peer-delay messages go to `01-80-C2-00-00-0E`. Everything else goes to `01-1B-19-00-00-00`, which is what Annex F of 1588 asks for and what a bridge will forward — the peer-delay address is inside the range 802.1D reserves for link-local traffic. A port set to `majorSdoId` 1, which is 802.1AS, keeps every message on `01-80-C2-00-00-0E`, because gPTP is hop by hop.
 - `reset()` no longer zeroes the hardware clock: that happens once, on the first `begin()`.
