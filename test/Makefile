@@ -15,8 +15,8 @@ CXX ?= c++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -O0 -g -I stubs -I ../src \
             -DAES67_DELAY_REQ_FIXTURE='"fixtures/aes67-delayreq.txt"'
 
-# Set by CI to -Werror. A warning that only appears on another compiler
-# should fail there, not be argued about later.
+# Set to -Werror by the gate, scripts/gate.sh, here and in CI. A warning that
+# only appears on another compiler should fail there, not be argued about later.
 EXTRA_CXXFLAGS ?=
 
 # PlatformIO, for the board target only. Nothing else here needs it.
@@ -116,13 +116,11 @@ fuzz:
 	@rm -f t41-ptp-fuzz
 
 fuzz-libfuzzer:
-	@$(CXX) $(FUZZ_FLAGS) -DFUZZ_LIBFUZZER -fsanitize=fuzzer,address,undefined \
-	  $(FUZZ_SRC) -o t41-ptp-fuzz-guided 2> /dev/null || \
-	  { echo "SKIP: this compiler has no libFuzzer runtime"; exit 0; }
-	@test -x t41-ptp-fuzz-guided || exit 0; \
-	  mkdir -p fuzz/corpus && \
-	  ./t41-ptp-fuzz-guided fuzz/corpus -max_total_time=$(FUZZ_TIME) -max_len=4096 \
-	    -print_final_stats=1
+	$(CXX) $(FUZZ_FLAGS) -DFUZZ_LIBFUZZER -fsanitize=fuzzer,address,undefined \
+	  -fno-sanitize-recover=undefined $(FUZZ_SRC) -o t41-ptp-fuzz-guided
+	@mkdir -p fuzz/corpus
+	./t41-ptp-fuzz-guided fuzz/corpus -max_total_time=$(FUZZ_TIME) -max_len=4096 \
+	  -print_final_stats=1
 	@rm -f t41-ptp-fuzz-guided
 
 # Line coverage of the library, from the host tests. Not a gate: it is a number

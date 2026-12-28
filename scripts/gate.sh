@@ -27,26 +27,40 @@ for arg in "$@"; do
   esac
 done
 
+# Each build starts from nothing: what is left of one with other flags would be
+# run again as it is.
+clean() {
+  if ! make -s -C test clean > /dev/null; then
+    echo "FAIL: clean" >&2
+    exit 1
+  fi
+}
+
 echo "==> Host tests"
 # -Werror here and not in the Makefile's default: the Makefile is what a
 # person runs while working, and a warning should not stop them mid-change.
 # The gate is the other side of that.
-#
-# From nothing, or it runs the program that person built without it.
-if ! make -s -C test clean > /dev/null; then
-  echo "FAIL: clean" >&2
-  exit 1
-fi
+clean
 if ! EXTRA_CXXFLAGS="-Werror" make -s -C test; then
-  make -s -C test clean > /dev/null 2>&1
   echo "FAIL: host tests" >&2
+  clean
   exit 1
 fi
-make -s -C test clean > /dev/null 2>&1
+clean
 
 # Static analysis, opt-in like the other packages' (AES67_ANALYSE=1).
 if [ "${AES67_ANALYSE:-0}" = "1" ]; then
   echo "==> Static analysis"
+  # Without them the two targets below say SKIP. In CI, which sets this, they
+  # have to be there.
+  if [ "${CI:-}" = "true" ]; then
+    for tool in clang-tidy cppcheck; do
+      if ! command -v "$tool" > /dev/null; then
+        echo "FAIL: no $tool" >&2
+        exit 1
+      fi
+    done
+  fi
   if ! make -s -C test tidy; then
     echo "FAIL: clang-tidy" >&2
     exit 1
@@ -65,14 +79,14 @@ if [ "${AES67_ANALYSE:-0}" = "1" ]; then
   # the compiler nor clang-tidy can: what the code does with the values a test
   # actually feeds it.
   echo "==> Sanitizers"
-  make -s -C test clean > /dev/null 2>&1
+  clean
   if ! EXTRA_CXXFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
        UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" make -s -C test; then
-    make -s -C test clean > /dev/null 2>&1
     echo "FAIL: sanitizers" >&2
+    clean
     exit 1
   fi
-  make -s -C test clean > /dev/null 2>&1
+  clean
 
   # The parser, against inputs nobody wrote. Deterministic and bounded here --
   # the coverage-guided build is CI's, because Apple's clang ships no fuzzer
@@ -80,11 +94,11 @@ if [ "${AES67_ANALYSE:-0}" = "1" ]; then
   # than once every few weeks.
   echo "==> Fuzzing the parser"
   if ! make -s -C test fuzz ITER="${AES67_FUZZ_ITER:-200000}"; then
-    make -s -C test clean > /dev/null 2>&1
     echo "FAIL: fuzzing" >&2
+    clean
     exit 1
   fi
-  make -s -C test clean > /dev/null 2>&1
+  clean
 else
   echo "==> Static analysis, sanitizers and fuzzing skipped (AES67_ANALYSE=1 to run them)"
 fi

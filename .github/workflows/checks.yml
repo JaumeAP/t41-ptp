@@ -27,6 +27,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Analysers
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy cppcheck
+
       - name: Host tests, analysers, sanitizers and fuzzer
         run: AES67_ANALYSE=1 scripts/gate.sh
 
