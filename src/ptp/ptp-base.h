@@ -618,13 +618,12 @@ private:
     // belong to the Sync path: the external reference keeps its own pair
     // and used to borrow those, which is why it could not be told apart
     // from a Sync in the first place.
-    // Answers what the clock was moved by, which is what the local
-    // timestamp of this measurement has to move by so that the next step
-    // is measured against where the clock now is. Zero in every mode that
-    // did not correct the offset. Each caller owns a different local
-    // timestamp, so applying it is the caller's: this used to write t2
-    // itself, which is the Sync path's and nobody else's.
-    NanoTime updateController(NanoTime refDiff, NanoTime localDiff);
+    // Answers what the servo decided. The local timestamp of this
+    // measurement has to move by offsetCorrectionNs, so that the next one
+    // is measured against where the clock now is, and each caller owns a
+    // different one: this used to write t2 itself, which is the Sync
+    // path's and nobody else's.
+    t41ptp::ServoOutcome updateController(NanoTime refDiff, NanoTime localDiff);
     void updateDelay();
     void resetServo();
     void adjustFrequency(double nsps);
@@ -788,9 +787,10 @@ private:
     NanoTime t2 = -1;
     NanoTime t2last = -1;
     NanoTime t2new = -1;
-    // T2 as the timer reads it now: moved by a step of the clock and not by
-    // the fine correction t2 carries for the servo, which has not happened yet.
-    NanoTime t2read = -1;
+    // What the servo is about to correct of the offset measured with t2, by
+    // rate and not by a step. t2 is what the timer read and moves only when the
+    // timer is stepped; the next pair takes this off as well.
+    NanoTime fineCorrection = 0;
     NanoTime t3 = -1;
     NanoTime t4 = -1;
     NanoTime t5 = -1;

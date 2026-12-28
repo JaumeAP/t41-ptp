@@ -342,10 +342,10 @@ void PTPBase::setT1(NanoTime ts){
     t1 = ts;
     t1updated = true;
     
-    t2last = t2; // Update T2 only if valid T1 data was received. Otherwise T2last and T1last might not be frrom the same sequenceID
+    t2last = t2 + fineCorrection; // Update T2 only if valid T1 data was received. Otherwise T2last and T1last might not be frrom the same sequenceID
     t2lastvalid = t2last > 0;
     t2 = t2new;
-    t2read = t2new;
+    fineCorrection = 0;
     t2updated = true;
 
     if (logging)

@@ -126,8 +126,8 @@ void PTPBase::adjustFrequency(double nsps)
 void PTPBase::stepClock(NanoTime step)
 {
     qindesign::network::EthernetIEEE1588.offsetTimer(step);
+    t2 += step;
     t2new += step;
-    t2read += step;
     if (delayRequestPending || (p2p && requestOutstanding))
     {
         abandonDelayRequest();
@@ -135,7 +135,7 @@ void PTPBase::stepClock(NanoTime step)
     peerResponsePending = false;
 }
 
-NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
+t41ptp::ServoOutcome PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
 {
     // What to do comes from ptp-servo.h, which is arithmetic over plain
     // numbers and runs on a host; this function is what touches the
@@ -213,7 +213,7 @@ NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
         Serial.println();
     }
 
-    return outcome.offsetCorrectionNs;
+    return outcome;
 }
 
 int PTPBase::getLockCount() const
@@ -253,10 +253,13 @@ void PTPBase::updateTimer()
     }
     currentOffset = (t2 - t1) - currentDelay + (p2p ? peerOffsetCorrection : timestampOffset);
 
-    // T2 moves with the clock: it is a reading of the timer this
-    // measurement has just stepped, and the next Sync measures its step
-    // against it.
-    t2 += updateController(t1 - t1last, t2 - t2last);
+    // A step has moved t2 already, with everything else that was read off the
+    // timer. Only what is left to the rate is kept for the next pair.
+    const t41ptp::ServoOutcome outcome = updateController(t1 - t1last, t2 - t2last);
+    if (!outcome.stepClock)
+    {
+        fineCorrection = outcome.offsetCorrectionNs;
+    }
 }
 
 void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
@@ -270,7 +273,8 @@ void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
     // until the next completed delay exchange was short by the whole path
     // delay, and getDelay() reported no path at all in the meantime.
     currentOffset = (localNow - refNow) + ppsOffset;
-    const NanoTime correction = updateController(refNow - refLast, localNow - localLast);
+    const NanoTime correction =
+        updateController(refNow - refLast, localNow - localLast).offsetCorrectionNs;
     if (correction == 0)
     {
         return;

@@ -4584,8 +4584,64 @@ static void testAReferenceGoneIsNotBackWhenTheTimeWraps()
     CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
 }
 
+// The reference steps the clock between two Sync pairs. T2 of the first was read
+// before the step and stayed as it was, and the second measured the step as
+// drift: 5 us in 4 s, enough for the servo to correct the frequency.
+static void testAStepByTheReferenceIsNotDriftForTheSync()
+{
+    ptptest::state().reset();
+    TestPTP ptp(true, true, false);
+    ptp.begin();
+    std::vector<uint8_t> announce = makeAnnounce(1, kMasterA, 10);
+    announce[33] = 3;
+    ptp.announce(announce, 0);
+
+    // A Sync every four seconds, so that the reference can come and go between
+    // two of them.
+    const NanoTime base = 1000000000LL;
+    const NanoTime path = 10000;
+    const NanoTime ahead = 5000;
+    setTxTimestamp(base + 500000000LL + ahead);
+    feedSyncPair(ptp, kMasterA, 1, base, base + path + ahead);
+    std::vector<uint8_t> response = makeResponse(9, lastSentSequenceID(ptp),
+                                                 base + 500000000LL + path);
+    putSource(response, kMasterA);
+    ptp.feed(response, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getDelay(), path);
+
+    for (int edge = 1; edge < 3; edge++)
+    {
+        ptptest::state().millisNow = (unsigned long)edge * 300;
+        const NanoTime at = base + edge * NS_PER_S;
+        ptp.ppsInterruptTriggered(at, at + ahead);
+        ptp.update();
+    }
+    CHECK_EQ(ptptest::state().offsetTimerCalls.size(), 1);
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 0);
+
+    // The reference has gone, the lock on the Sync has not, and the clock is
+    // right: only the hardware offset is left, 200 of P and 100 of I.
+    ptptest::state().millisNow = 600 + EXTERNAL_REFERENCE_TIMEOUT_MS + 1;
+    const NanoTime second = base + 4 * NS_PER_S;
+    std::vector<uint8_t> sync = makeSync(2);
+    putSource(sync, kMasterA);
+    ptp.feed(sync, second + path);
+    std::vector<uint8_t> followUp = makeFollowUp(2, second);
+    putSource(followUp, kMasterA);
+    ptp.feed(followUp, 0);
+    ptp.update();
+    CHECK_EQ(ptp.getOffset(), HW_OFFSET);
+    CHECK_EQ(ptptest::state().adjustFreqCalls.size(), 1);
+    if (!ptptest::state().adjustFreqCalls.empty())
+    {
+        CHECK_EQ(ptptest::state().adjustFreqCalls[0], 300.0);
+    }
+}
+
 void runPtpBaseTests()
 {
+    testAStepByTheReferenceIsNotDriftForTheSync();
     testTheTimescaleFollowsTheClockClass();
     testAReferenceGoneIsNotBackWhenTheTimeWraps();
     testAStepDoesNotGoIntoThePathDelay();

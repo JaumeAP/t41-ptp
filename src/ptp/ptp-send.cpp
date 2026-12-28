@@ -321,7 +321,7 @@ bool PTPBase::delayRequestMessage()
     t5updated = false;
     t6updated = false;
     requestT1 = t1;
-    requestT2 = t2read;
+    requestT2 = t2;
     for (int i = 0; i < 10; i++)
     {
         requestMasterIdentity[i] = syncSourceIdentity[i];
