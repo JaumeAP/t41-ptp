@@ -23,3 +23,8 @@ Findings left for the next change of the same code. Items 1 to 6 need the board.
 19. `src/ptp/ptp-parse.cpp`, `src/ptp/ptp-send.cpp`: the offsets of the fields and the putting together of their octets are repeated, one by one, on both sides.
 20. `src/ptp/ptp-foreign-masters.h`: constants about intervals, used by the port too, live in the header of the table.
 21. `src/ptp/l3ptp.cpp:124,141` and `libraries/QNEthernet/src/QNEthernetUDP.cpp:217`: when the link callback of a sketch calls `ptp.end()`, and the link drops while `parsePacket()` runs, the socket may be deleted while it is in use. Found by reading, not reproduced.
+22. `test/Makefile`, `fuzz-libfuzzer`: when the guided fuzzer finds something, make stops before the binary is deleted, and libFuzzer leaves its `crash-*` file in `test/`. Neither is ignored by git. `-artifact_prefix=fuzz/corpus/` and the binary in `.gitignore` would settle it.
+23. `test/interop/run.py:489`: a program that dies just before it is stopped on purpose is not noticed; `best.check_alive()` before `best.stop()` would.
+24. `test/interop/run.py:367,407`: the text of a timeout is put together by catching `TimedOut`; `what` could be something to call.
+25. `scripts/gate.sh:43-101`: the steps repeat the same lines; one `step` function would do.
+26. `scripts/gate.sh:54-63`: the analysers are looked for here and again in the Makefile (`TIDY`, `CPPCHECK`).
