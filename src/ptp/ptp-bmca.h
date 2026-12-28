@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 
 // The dataset comparison of IEEE 1588-2008 §9.3, and the dataset it compares.
 //
@@ -49,14 +50,8 @@ constexpr uint8_t PTP_CLOCK_CLASS_SLAVE_ONLY = 255;
 // Whether two datasets name the same grandmaster.
 inline bool sameGrandmaster(const MasterDataset &a, const MasterDataset &b)
 {
-    for (int i = 0; i < 8; i++)
-    {
-        if (a.grandmasterIdentity[i] != b.grandmasterIdentity[i])
-        {
-            return false;
-        }
-    }
-    return true;
+    return std::memcmp(a.grandmasterIdentity, b.grandmasterIdentity,
+                       sizeof(a.grandmasterIdentity)) == 0;
 }
 
 // Which of two paths to one grandmaster is the better (IEEE 1588-2008
@@ -68,14 +63,8 @@ inline bool isBetterPath(const MasterDataset &candidate, const MasterDataset &cu
     {
         return candidate.stepsRemoved < current.stepsRemoved;
     }
-    for (int i = 0; i < 10; i++)
-    {
-        if (candidate.portIdentity[i] != current.portIdentity[i])
-        {
-            return candidate.portIdentity[i] < current.portIdentity[i];
-        }
-    }
-    return false;
+    return std::memcmp(candidate.portIdentity, current.portIdentity,
+                       sizeof(candidate.portIdentity)) < 0;
 }
 
 // Whether the candidate is the better master of the two (IEEE 1588-2008
@@ -98,12 +87,11 @@ inline bool isBetterPath(const MasterDataset &candidate, const MasterDataset &cu
 // here: an Announce that makes its own port worse would lose to the older one
 // and be dropped.
 //
-// ponytail: compares two at a time, against one remembered master. While a
-// path still relays a grandmaster's old quality and a second grandmaster lies
-// between the old and the new, three datasets can each beat the next and the
-// choice moves with every Announce until the relay catches up. Keeping the
-// newest dataset of every port, taking the best path to each grandmaster and
-// then the best grandmaster, would end that.
+// Two at a time is not enough to choose among several. While a path still
+// relays a grandmaster's old quality and a second grandmaster lies between the
+// old and the new, three datasets can each beat the next. ForeignMasterTable,
+// in ptp-foreign-masters.h, takes the best path to each grandmaster first and
+// then the best grandmaster.
 inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &current)
 {
     if (sameGrandmaster(candidate, current))
@@ -130,25 +118,12 @@ inline bool isBetterMaster(const MasterDataset &candidate, const MasterDataset &
     {
         return candidate.priority2 < current.priority2;
     }
-    for (int i = 0; i < 8; i++)
-    {
-        if (candidate.grandmasterIdentity[i] != current.grandmasterIdentity[i])
-        {
-            return candidate.grandmasterIdentity[i] < current.grandmasterIdentity[i];
-        }
-    }
-    return false;
+    return std::memcmp(candidate.grandmasterIdentity, current.grandmasterIdentity,
+                       sizeof(candidate.grandmasterIdentity)) < 0;
 }
 
 // Whether two datasets came from the same port.
 inline bool sameSource(const MasterDataset &a, const MasterDataset &b)
 {
-    for (int i = 0; i < 10; i++)
-    {
-        if (a.portIdentity[i] != b.portIdentity[i])
-        {
-            return false;
-        }
-    }
-    return true;
+    return std::memcmp(a.portIdentity, b.portIdentity, sizeof(a.portIdentity)) == 0;
 }
