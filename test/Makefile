@@ -24,10 +24,10 @@ PIO ?= pio
 
 BIN = t41-ptp-test
 SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp ../src/ptp/ptp-discipline.cpp \
-      ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
+      ../src/ptp/ptp-foreign-masters.cpp ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
       ../src/ptp/ptp-servo.cpp ../src/ptp/l2ptp.cpp ../src/ptp/l3ptp.cpp \
       stubs/stubs.cpp ptp_messages.cpp test_ptp_base.cpp test_transport.cpp \
-      test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
+      test_foreign_masters.cpp test_servo.cpp test_aes67_interop.cpp test_lwip_t41.cpp test_main.cpp
 
 # The Ethernet driver itself, on the fake registers of driver/. It is C, and
 # written for 32 bits and another compiler's warnings, so it has its own rule;
@@ -55,8 +55,8 @@ run: $(BIN)
 # goes on the wire, and commit the result -- the driver's test reads the file,
 # not this program.
 FIXTURE_SRC = ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp \
-              ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-parse.cpp \
-              ../src/ptp/ptp-send.cpp ../src/ptp/ptp-servo.cpp \
+              ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-foreign-masters.cpp \
+              ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp ../src/ptp/ptp-servo.cpp \
               stubs/stubs.cpp ptp_messages.cpp gen_interop_fixture.cpp
 
 fixtures/t41-master.txt: $(FIXTURE_SRC) $(HDR)
@@ -103,8 +103,8 @@ cppcheck:
 #   make fuzz ITER=1000000 longer
 #   make fuzz-libfuzzer    coverage-guided, needs a clang with the fuzzer runtime
 FUZZ_SRC = fuzz/fuzz_parse.cpp ../src/ptp/ptp-base.cpp ../src/ptp/ptp-config.cpp \
-           ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp \
-           ../src/ptp/ptp-servo.cpp stubs/stubs.cpp ptp_messages.cpp
+           ../src/ptp/ptp-discipline.cpp ../src/ptp/ptp-foreign-masters.cpp \
+           ../src/ptp/ptp-parse.cpp ../src/ptp/ptp-send.cpp ../src/ptp/ptp-servo.cpp stubs/stubs.cpp ptp_messages.cpp
 FUZZ_FLAGS = -std=c++17 -Wall -Wextra -O1 -g -I stubs -I ../src -I .
 ITER ?= 200000
 FUZZ_TIME ?= 60
@@ -145,7 +145,8 @@ coverage:
 	        if (total == 0) { print "coverage: nothing measured"; exit 1 } \
 	        printf "coverage: %d/%d lines of src/ptp, %.1f%%\n", hit, total, 100 * hit / total }' \
 	  coverage/ptp-base.cpp.gcov coverage/ptp-config.cpp.gcov \
-	  coverage/ptp-discipline.cpp.gcov coverage/ptp-parse.cpp.gcov \
+	  coverage/ptp-discipline.cpp.gcov coverage/ptp-foreign-masters.cpp.gcov \
+	  coverage/ptp-parse.cpp.gcov \
 	  coverage/ptp-send.cpp.gcov coverage/ptp-servo.cpp.gcov \
 	  coverage/l2ptp.cpp.gcov coverage/l3ptp.cpp.gcov
 	@rm -f t41-ptp-coverage *.gcda *.gcno

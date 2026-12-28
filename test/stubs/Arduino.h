@@ -33,13 +33,16 @@ extern SerialStub Serial;
 // terminate without a real timer.
 unsigned long micros();
 
-// Milliseconds, and the pseudo-random source the Delay_Req pacing uses.
+// Milliseconds, and the pseudo-random source of the Delay_Req pacing and of the
+// Announce timeouts.
 // Neither moves on its own: the tests set ptptest::state().millisNow and
 // ptptest::state().randomValue.
 unsigned long millis();
 // The board's own signature: uint32_t, not long. A stub that took long
 // hid a sign conversion that only the board's compiler saw.
 uint32_t random(uint32_t howbig);
+// Recorded in ptptest::state().randomSeeds, and changes nothing here.
+void randomSeed(uint32_t seed);
 
 // i.MX RT ENET timer registers, read by the logging branch of
 // updateController(). Plain variables here.

@@ -77,6 +77,18 @@ void PTPBase::setMasterIdentity(const uint8_t *identity)
         pinnedMasterIdentity[i] = identity[i];
     }
     masterIdentityPinned = true;
+    startChoosingAgain();
+}
+
+void PTPBase::clearMasterIdentity()
+{
+    masterIdentityPinned = false;
+    startChoosingAgain();
+}
+
+// Another set of masters to choose from, as after begin().
+void PTPBase::startChoosingAgain()
+{
     // The choice is gone, so the state that came out of it is too, and what
     // was measured against that master. Dropping masterSelected on its own
     // left the port where the last comparison had put it: a master-only port
@@ -85,14 +97,11 @@ void PTPBase::setMasterIdentity(const uint8_t *identity)
     // again, and the pinned master it was waiting for was the only thing that
     // could ever have freed it.
     foreignMasters.clear();
+    // None of these has been chosen yet: a pinned master that sends no
+    // Announce was never followed when another had been chosen before.
+    masterEverSelected = false;
     followBestMaster();
-}
-
-void PTPBase::clearMasterIdentity()
-{
-    masterIdentityPinned = false;
-    foreignMasters.clear();
-    followBestMaster();
+    updatePortState();
 }
 
 void PTPBase::setBmcaEnabled(bool val)
@@ -184,6 +193,8 @@ void PTPBase::setLogSyncInterval(int8_t val)
 void PTPBase::setLogAnnounceInterval(int8_t val)
 {
     logAnnounceInterval = clampLogInterval(val);
+    // A port still in its first listening waits by the new one.
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
 }
 
 // Clamped like the one the wire carries.

@@ -65,9 +65,11 @@ TAI.
 
 At 13 and 14 the node does not follow anybody. IEEE 1588 makes a clock of class 1
 to 127 step aside for a better one and keep its own time (`passive`), where one at
-248 becomes its slave. And the first seconds after a start are `listening`, three
-announce intervals of it, before a node with nobody better on the segment goes on
-the air.
+248 becomes its slave. That is why the sketch raises the class to 248 once the
+holdover runs out: a node left at 13 or 14 with its reference gone would never
+follow the network. And the first seconds after a start are `listening`, three to
+four announce intervals of it, before a node with nobody better on the segment
+goes on the air.
 
 ## The state line
 
@@ -91,7 +93,9 @@ The LED on pin 13 means the port is doing its job, whichever job that is: as
 slave, locked to a master still being heard; as master, on air — either
 disciplined by the reference or, with no reference at all, free-running on its
 own crystal, which is what a master with nothing to follow is. The lock count
-means nothing in that last case, so the light does not wait for it.
+means nothing in that last case, so the light does not wait for it. A `passive`
+node is lit while it is locked to its own reference: it is the backup, and it is
+ready to take over.
 
 ## Without a reference
 

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ptp/ptp-base.h"
+#include "stubs/stub_state.h"
 
 // The hardware offset ptp-base.cpp applies to every timestamp it takes or
 // publishes. Kept here as a literal so a change to the library shows up
@@ -59,17 +60,26 @@ void setTxTimestamp(NanoTime t);
 void postTxTimestamp(NanoTime t);
 
 // begin(), and past the first listening of a port that may be master: turning
-// the comparison off ends it.
+// the comparison off ends it. What it drew at random is not what a test counts.
 inline void beginOnAir(PTPBase &ptp)
 {
     ptp.begin();
     ptp.setBmcaEnabled(false);
     ptp.setBmcaEnabled(true);
+    ptptest::state().randomBounds.clear();
 }
 
 // Free helpers with external linkage in ptp-base.cpp.
 NanoTime timespecToNanoTime(const timespec &tm);
-NanoTime bufferToNanoTime(const uint8_t *buf);
+bool readTimestamp(const uint8_t *buf, NanoTime &t);
 NanoTime bufferToCorrection(const uint8_t *buf);
 void timespecToBuffer(const timespec &tm, uint8_t *buf);
 void nanoTimeToTimespec(NanoTime t, timespec &tm);
+
+// The timestamp of a message, or a time none of them carries when it has none
+// that can be read.
+inline NanoTime timestampOf(const uint8_t *buf)
+{
+    NanoTime t = 0;
+    return readTimestamp(buf, t) ? t : -1;
+}

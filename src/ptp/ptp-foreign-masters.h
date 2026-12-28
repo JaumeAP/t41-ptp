@@ -19,6 +19,21 @@
 // Plain data and arithmetic, like ptp-bmca.h: no Arduino, no allocation. Times
 // are millis() in 32 bits, and only their differences are looked at.
 
+// The range 1588 allows for a logMessageInterval carrying a real
+// interval. A message naming anything outside it is not describing a
+// rate this implementation should follow.
+constexpr int8_t MIN_LOG_INTERVAL = -7;
+constexpr int8_t MAX_LOG_INTERVAL = 7;
+
+// announceReceiptTimeout (§7.7.3.1): how many announce intervals may pass
+// before a master counts as gone and the choice is made again.
+//
+// Also how many of its own intervals a port that may be master listens for
+// after begin() before it takes the segment (§9.2.6.11).
+//
+// PTPBase::announceTimeoutMillis() adds a random part to both.
+constexpr int ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS = 3;
+
 namespace t41ptp
 {
 
@@ -32,39 +47,18 @@ public:
     // FOREIGN_MASTER_TIME_WINDOW, in announce intervals (§9.3.2.4.4).
     static constexpr uint32_t WINDOW_INTERVALS = 4;
 
-    // announceReceiptTimeout (§7.7.3.1), in announce intervals.
-    static constexpr uint32_t RECEIPT_TIMEOUT_INTERVALS = 3;
-
-    // The window of the longest interval taken off the wire, 2^7 s. Past it no
+    // The window of the longest interval taken off the wire. Past it no
     // record can matter any more, and keeping one until millis() wraps would
     // make it look fresh.
-    static constexpr uint32_t MAX_RECORD_AGE_MS = WINDOW_INTERVALS * 128000U;
+    static constexpr uint32_t MAX_RECORD_AGE_MS = WINDOW_INTERVALS * (1000U << MAX_LOG_INTERVAL);
 
     // Takes the newest Announce of a port, better or worse than its last one.
-    void record(const MasterDataset &dataset, uint32_t now, uint32_t intervalMs)
-    {
-        Record newest;
-        newest.used = true;
-        newest.dataset = dataset;
-        newest.heardAt = now;
-        newest.intervalMs = intervalMs;
-
-        Record *slot = nullptr;
-        for (Record &r : records)
-        {
-            if (r.used && sameSource(r.dataset, dataset))
-            {
-                newest.qualified = qualifies(r, newest);
-                slot = &r;
-                break;
-            }
-        }
-        if (slot == nullptr)
-        {
-            slot = makeRoom(now);
-        }
-        *slot = newest;
-    }
+    // With no room left, that of a port not known yet is taken in place of a
+    // worse one or not at all. The sequence ID tells a second Announce from the
+    // first delivered twice. The timeout is how long the port may be silent
+    // from now on, which the caller draws anew each time.
+    void record(const MasterDataset &dataset, uint16_t sequenceID, uint32_t now,
+                uint32_t intervalMs, uint32_t timeoutMs);
 
     // The best qualified master alive, or a null pointer.
     //
@@ -72,30 +66,10 @@ public:
     // those after: a path that still relays what a grandmaster used to be must
     // not be compared with the other grandmasters, or three records can each
     // beat the next and the choice depends on who spoke last.
-    const MasterDataset *best(uint32_t now) const
-    {
-        const Record *found = findBest(now);
-        return found == nullptr ? nullptr : &found->dataset;
-    }
+    const MasterDataset *best(uint32_t now) const;
 
-    void dropOld(uint32_t now)
-    {
-        for (Record &r : records)
-        {
-            if (r.used && now - r.heardAt > MAX_RECORD_AGE_MS)
-            {
-                r = Record();
-            }
-        }
-    }
-
-    void clear()
-    {
-        for (Record &r : records)
-        {
-            r = Record();
-        }
-    }
+    void dropOld(uint32_t now);
+    void clear();
 
 private:
     struct Record
@@ -103,91 +77,21 @@ private:
         MasterDataset dataset;
         uint32_t heardAt = 0;
         uint32_t intervalMs = 0;
+        uint32_t timeoutMs = 0;
+        uint16_t sequenceID = 0;
         bool used = false;
         bool qualified = false;
     };
 
-    static bool isMaster(const Record &r, uint32_t now)
-    {
-        return r.used && r.qualified &&
-               now - r.heardAt <= r.intervalMs * RECEIPT_TIMEOUT_INTERVALS;
-    }
-
-    // A path of 255 steps or more is never followed (§9.3.2.5).
-    static bool isCandidate(const Record &r, uint32_t now)
-    {
-        return isMaster(r, now) && r.dataset.stepsRemoved < MAX_STEPS_REMOVED;
-    }
-
-    // The port was a master already and has not timed out, or this is the
-    // second Announce within the window. The longer of the two intervals sets
-    // the window: a port that has just changed its rate is no less regular.
-    static bool qualifies(const Record &previous, const Record &newest)
-    {
-        const uint32_t interval = previous.intervalMs > newest.intervalMs ? previous.intervalMs
-                                                                          : newest.intervalMs;
-        return isMaster(previous, newest.heardAt) ||
-               newest.heardAt - previous.heardAt <= interval * WINDOW_INTERVALS;
-    }
-
-    const Record *findBest(uint32_t now) const
-    {
-        const Record *found = nullptr;
-        for (const Record &r : records)
-        {
-            if (isCandidate(r, now) && !hasBetterPath(r, now) &&
-                (found == nullptr || isBetterMaster(r.dataset, found->dataset)))
-            {
-                found = &r;
-            }
-        }
-        return found;
-    }
-
-    bool hasBetterPath(const Record &r, uint32_t now) const
-    {
-        for (const Record &other : records)
-        {
-            if (isCandidate(other, now) && sameGrandmaster(other.dataset, r.dataset) &&
-                isBetterPath(other.dataset, r.dataset))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // A free record, or the one that is missed least: those that are no
-    // master, or no longer, go first, the one unheard for longest before the
-    // others, and the best never. A flood of invented identities pushes out
-    // neither the master in use nor the one waiting behind it.
-    Record *makeRoom(uint32_t now)
-    {
-        const Record *keep = findBest(now);
-        Record *victim = nullptr;
-        for (Record &r : records)
-        {
-            if (!r.used)
-            {
-                return &r;
-            }
-            if (&r != keep && (victim == nullptr || goesBefore(r, *victim, now)))
-            {
-                victim = &r;
-            }
-        }
-        return victim;
-    }
-
-    static bool goesBefore(const Record &a, const Record &b, uint32_t now)
-    {
-        const bool aIsMaster = isMaster(a, now);
-        if (aIsMaster != isMaster(b, now))
-        {
-            return !aIsMaster;
-        }
-        return now - a.heardAt > now - b.heardAt;
-    }
+    static bool isMaster(const Record &r, uint32_t now);
+    static bool isCandidate(const Record &r, uint32_t now);
+    static bool qualifies(const Record &previous, const Record &newest);
+    static bool isFree(const Record &r, uint32_t now);
+    static bool goesBefore(const Record &a, const Record &b, uint32_t now);
+    static bool isWorse(const MasterDataset &a, const MasterDataset &b);
+    const Record *findBest(uint32_t now) const;
+    bool hasBetterPath(const Record &r, uint32_t now) const;
+    Record *makeRoom(const MasterDataset &newcomer, uint32_t now);
 
     Record records[MAX_RECORDS];
 };

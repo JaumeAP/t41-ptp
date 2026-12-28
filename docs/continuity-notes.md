@@ -7,14 +7,14 @@ UDP multicast (`l3PTP`) or raw 802.3 frames (`l2PTP`). `CLAUDE.md` carries the a
 the commands; `.claude/rules/working-agreement.md` carries how work is delivered. Neither is
 repeated here.
 
-**History policy.** `main` is two base commits — the upstream snapshot as this fork found it,
-and everything the fork changed on top of it — plus whatever has landed since. The `up` remote,
-every other branch and the eleven pull requests offered upstream were deleted on 2026-09-04, and
-the objects were pruned. Nothing about *why* a line looks the way it does survives in `git log`:
-the comment at the fix site is the only record, which is why every fix carries one.
+**History.** The corrections of the first audits are joined in one commit, `439aca2`, and those
+since have a commit each or one per topic. For the first, the comment at the fix site is the only
+record of why. [differences-from-upstream.md](differences-from-upstream.md) lists them all, with the
+commit and the function of each.
 
-**Verification.** `make -C test EXTRA_CXXFLAGS=-Werror`, and CI builds with the same flag. `make -C test board` builds the example for the board through PlatformIO; run it
-locally on the Mac, never in a macOS CI job. Both pass as of this handoff.
+**Verification.** `make -C test EXTRA_CXXFLAGS=-Werror`, and `scripts/gate.sh`, which adds the
+analysers, the sanitizers and the parser fuzzer with `AES67_ANALYSE=1`. `make -C test board` builds
+the example for the board through PlatformIO; run it locally on the Mac, never in a macOS CI job.
 
 ## Open
 
@@ -25,7 +25,7 @@ locally on the Mac, never in a macOS CI job. Both pass as of this handoff.
    33 µs and at 50 µs it was 366 µs, while at one Sync a second the same jitter gave 3.2 µs and
    18 µs. `getLockCount()` never left zero above about 2 µs of PDV, because the lock window is
    100 ns. The feedforward drift term is a single unfiltered ratio of two consecutive Sync
-   pairs, so its noise is PDV divided by the Sync interval, and `applyProfile(AES67Media)`
+   pairs, so its noise is PDV divided by the Sync interval, and the AES67 media profile
    raises the rate eightfold without touching `KP`, `KI` or `KF`. Not fixed: the candidates are
    scaling the gains with the interval, filtering the drift term, or requiring a persistent
    drift before entering frequency mode. Confirming any of it means writing the loopback again.
@@ -38,13 +38,4 @@ locally on the Mac, never in a macOS CI job. Both pass as of this handoff.
    with another implementation, no measured synchronisation accuracy. The board build compiles
    and links; that is all it says.
 
-## Last session (2026-09-03/04)
-
-Audited `src/ptp` three times over: correctness (a refused Announce ended synchronisation, an
-unclamped interval, a clock step the PPS path never applied to its own pair), then memory,
-stress and speed (a 1522-byte frame buffer for 82 bytes read, a `Pdelay_Req` flood that silenced
-the master, three transmit-timestamp spins of up to a millisecond each), then the follow-ups
-(the last spin, the remaining clamps, `begin()` re-initialising fully, the layer 2 destination
-address). Every fix carries a regression test verified to fail without it; the suite went from
-830 to 887 checks. Then the history was squashed to two commits, all branches and the upstream
-pull requests were removed, and the old objects pruned.
+What the last reviews left for later is in [deferred-findings.md](deferred-findings.md).

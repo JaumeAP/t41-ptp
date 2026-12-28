@@ -39,40 +39,28 @@ NanoTime timespecToNanoTime(const timespec &tm)
     return (s * NS_PER_S) + ns;
 }
 
-NanoTime bufferToNanoTime(const uint8_t *buf)
+bool readTimestamp(const uint8_t *buf, NanoTime &t)
 {
-    NanoTime s = ((NanoTime)buf[34]) << 40;
-    s += ((NanoTime)buf[35]) << 32;
-    s += ((NanoTime)buf[36]) << 24;
-    s += ((NanoTime)buf[37]) << 16;
-    s += ((NanoTime)buf[38]) << 8;
-    s += ((NanoTime)buf[39]);
-    NanoTime ns = ((NanoTime)buf[40]) << 24;
-    ns += ((NanoTime)buf[41]) << 16;
-    ns += ((NanoTime)buf[42]) << 8;
-    ns += ((NanoTime)buf[43]);
-
-    // Clamped before the multiplication. No real timestamp comes near
-    // the limit -- it is 292 years from the epoch -- so this only
-    // touches corrupt or hostile packets, and the jump a clamped value
-    // produces is rejected downstream by the drift guard.
-    if (s > MAX_SAFE_SECONDS)
+    NanoTime s = 0;
+    for (int i = 34; i < 40; i++)
     {
-        s = MAX_SAFE_SECONDS;
+        s = (s << 8) | buf[i];
+    }
+    NanoTime ns = 0;
+    for (int i = 40; i < 44; i++)
+    {
+        ns = (ns << 8) | buf[i];
     }
 
-    // 1588 defines the nanoseconds field as below a thousand million;
-    // the wire carries 32 bits and nothing stops a sender writing more.
-    // Left alone it walked straight past the clamp above: the seconds
-    // held at MAX_SAFE_SECONDS plus a nanoseconds field of 0xffffffff is
-    // four thousand million past what an int64_t holds, which is the
-    // overflow the clamp exists to prevent.
-    if (ns >= NS_PER_S)
+    // Both checked before the multiplication, which overflows for most of what
+    // 48 bits can say. The nanoseconds are always below 10^9 (IEEE 1588-2008
+    // §5.3.3); a field that is not says nothing.
+    if (s >= MAX_USABLE_SECONDS || ns >= NS_PER_S)
     {
-        ns = NS_PER_S - 1;
+        return false;
     }
-
-    return (s * NS_PER_S) + ns;
+    t = (s * NS_PER_S) + ns;
+    return true;
 }
 
 NanoTime bufferToCorrection(const uint8_t *buf)
@@ -259,17 +247,14 @@ void PTPBase::serviceDelayExchange()
     // arrival. At eight Sync a second that is a Delay_Resp and a
     // Sync pair drained together, which is an ordinary pass through
     // update() rather than a rare one.
-    bool delayExchangeComplete = t3updated && t4updated;
+    bool complete = delayExchange.t3updated && delayExchange.t4updated;
     if(p2p){
-        delayExchangeComplete &= t5updated && t6updated;
+        complete &= delayExchange.t5updated && delayExchange.t6updated;
     }
-    if (delayExchangeComplete)
+    if (complete)
     {
-        t3updated = false;
-        t4updated = false;
-        t5updated = false;
-        t6updated = false;
         updateDelay();
+        delayExchange = DelayExchange();
     }
 }
 
@@ -296,8 +281,8 @@ void PTPBase::serviceDelayRequestPacing()
     // The end-to-end request stays where it was: its measurement is
     // taken against the T1 and T2 of a Sync pair, so there is nothing
     // to ask for until one has arrived.
-    const bool requestDue = p2p || syncPairMatched;
-    syncPairMatched = false;
+    const bool requestDue = p2p || syncExchange.requestDue;
+    syncExchange.requestDue = false;
     if (requestDue)
     {
         // Not before the interval this port measures at says so.
@@ -322,25 +307,27 @@ void PTPBase::serviceSyncPair()
 
     // Every Sync pair corrects the clock, against the delay last
     // measured. That is what a delay measured every so often is for.
-    if (t1updated && t2updated)
+    if (syncExchange.pairUpdated)
     {
-        t1updated = false;
-        t2updated = false;
+        syncExchange.pairUpdated = false;
         // Not while a newer Sync is already in flight: T1 and T2 would
         // then belong to an exchange the rest of the timestamps do not.
         //
         // And not while an external reference is arriving: the pin
-        // wins over the network. A port configured master and slave
-        // stands aside for a better master and starts parsing that
-        // master's Sync, which would otherwise steer a clock already
-        // held by the reference it is wired to -- two servos pulling
-        // the same oscillator. The network takes it back on its own
+        // wins over the network, or two servos would pull the same
+        // oscillator.
+        //
+        // It comes to this only when the port is a Slave, which a port
+        // of clockClass 1 to 127 never is (IEEE 1588-2008 §9.3.3): that
+        // one is Passive beside a better master and parses no Sync at
+        // all. With any other class the network takes the clock back
         // once EXTERNAL_REFERENCE_TIMEOUT_MS have passed with no edge.
-        if (delayValid && t1lastvalid && t2lastvalid && !syncCycleActive &&
+        // With a class of 1 to 127 it does not, until the firmware
+        // raises the class above 127.
+        if (delayValid && syncExchange.lastValid && !syncExchange.followUpAwaited &&
             !externalReferenceLive())
         {
-            t1lastvalid = false;
-            t2lastvalid = false;
+            syncExchange.lastValid = false;
             updateTimer();
         }
     }
@@ -359,8 +346,7 @@ void PTPBase::serviceAnnounceTimeout()
     followBestMaster();
 
     // Nobody better in all the time a master may be silent.
-    if (listening && (millis() - listeningSinceMillis) >
-                         logIntervalToMillis(logAnnounceInterval) * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS)
+    if (listening && (millis() - listeningSinceMillis) > listeningMillis)
     {
         listening = false;
         updatePortState();
@@ -384,11 +370,8 @@ void PTPBase::followBestMaster()
     {
         // The first choice may be the clock whose Sync was being followed
         // already, and then nothing has changed.
-        bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid;
-        for (int i = 0; i < 10 && alreadyFollowed; i++)
-        {
-            alreadyFollowed = best->portIdentity[i] == syncSourceIdentity[i];
-        }
+        const bool alreadyFollowed = best != nullptr && !masterSelected && syncReceiptValid &&
+                                     samePort(best->portIdentity, syncExchange.source);
         if (!alreadyFollowed)
         {
             forgetParent();
@@ -408,7 +391,7 @@ void PTPBase::followBestMaster()
         selectedMaster = *best;
         // Stays set when the master is lost, so that nothing is followed
         // until another one is chosen.
-        announceHeard = true;
+        masterEverSelected = true;
         listening = false;
     }
     updatePortState();
@@ -514,25 +497,14 @@ void PTPBase::reset()
     clockID[5] = mac[3];
     clockID[6] = mac[4];
     clockID[7] = mac[5];
+    if (portState == PortState::Initializing)
+    {
+        seedRandom();
+    }
 
-    t1 = -1;
-    t1last = -1;
-    t2 = -1;
-    t2last = -1;
-    t2new = -1;
-    t3 = -1;
-    t4 = -1;
-    t5 = -1;
-    t6 = -1;
+    syncExchange = SyncExchange();
+    delayExchange = DelayExchange();
 
-    t1updated = false;
-    t2updated = false;
-    t3updated = false;
-    t4updated = false;
-    t5updated = false;
-    t6updated = false;
-    t1lastvalid = false;
-    t2lastvalid = false;
     ppsupdated = false;
     ppsT1 = 0;
     ppsT2 = 0;
@@ -540,27 +512,22 @@ void PTPBase::reset()
     ppsT2last = 0;
     externalReferenceSeen = false;
 
-    // The exchange in progress and everything derived from it. These were
-    // left standing before, so after a reset getLockCount() still reported
-    // the lock the discarded state had reached and getOffset() still
-    // returned a measurement taken against timestamps that no longer exist.
-    syncSequenceID = 0;
-    syncCycleActive = false;
-    syncPairMatched = false;
-    requestOutstanding = false;
-    delayResponseSeen = false;
+    // Everything derived from the exchanges. These were left standing
+    // before, so after a reset getLockCount() still reported the lock the
+    // discarded state had reached and getOffset() still returned a
+    // measurement taken against timestamps that no longer exist.
     logMinDelayReqInterval = 0;
     nextDelayRequestMillis = millis();
     foreignMasters.clear();
     masterSelected = false;
-    announceHeard = false;
+    masterEverSelected = false;
     selectedMaster = MasterDataset();
     // Whoever was on the segment has been forgotten, so this port listens
-    // before it takes it.
-    listening = bmcaEnabled;
+    // before it takes it. Not one that is its master already: that one went
+    // off the air for three announce intervals.
+    listening = bmcaEnabled && portState != PortState::Master;
     listeningSinceMillis = millis();
-    requestT1 = -1;
-    requestT2 = -1;
+    listeningMillis = announceTimeoutMillis(logIntervalToMillis(logAnnounceInterval));
     delayValid = false;
     logSyncIntervalFromMaster = 0;
     lastSyncMillis = millis();
@@ -569,7 +536,6 @@ void PTPBase::reset()
     delaySampleIndex = 0;
     peerResponsePending = false;
     syncFollowUpPending = false;
-    delayRequestPending = false;
     currentOffset = 0;
     currentDelay = 0;
     servo = t41ptp::ServoState();
@@ -621,7 +587,7 @@ void PTPBase::updatePortState()
     // §7.6.2.4): it announced itself all the same.
     const bool mayBeMaster = master && clockClass != PTP_CLOCK_CLASS_SLAVE_ONLY;
 
-    if (mayBeMaster && listening && !masterSelected)
+    if (mayBeMaster && listening)
     {
         portState = PortState::Listening;
         return;
@@ -661,7 +627,7 @@ void PTPBase::updatePortState()
     {
         // A master that sends no Announce is still a master, so a port
         // that has never chosen one goes on following what arrives.
-        if (masterSelected || !announceHeard)
+        if (masterSelected || !masterEverSelected)
         {
             portState = PortState::Slave;
         }
@@ -693,6 +659,34 @@ unsigned long PTPBase::logIntervalToMillis(int8_t logInterval)
     return (1000UL + divisor / 2UL) / divisor;
 }
 
+// How long an Announce is waited for: three intervals, and a random part of up
+// to one more, drawn each time.
+//
+// Without that part every port that hears the same master stop takes its place
+// at the same moment, and as many masters as there are ports announce until
+// they have heard each other twice.
+unsigned long PTPBase::announceTimeoutMillis(unsigned long intervalMillis)
+{
+    return intervalMillis * ANNOUNCE_RECEIPT_TIMEOUT_INTERVALS +
+           random(static_cast<uint32_t>(intervalMillis + 1));
+}
+
+// The numbers of random() start from the same place at every power on, so
+// boards switched on together would all draw the same. The clock identity sets
+// them apart. The number drawn first keeps whatever the sketch has seeded it
+// with.
+void PTPBase::seedRandom() const
+{
+    // FNV-1a, which spreads the last octet over the whole word: two boards of
+    // one batch differ in little else.
+    uint32_t hash = 2166136261U;
+    for (const uint8_t octet : clockID)
+    {
+        hash = (hash ^ octet) * 16777619U;
+    }
+    randomSeed(hash ^ random(0x7FFFFFFFU));
+}
+
 // How long the slave waits for a Sync before it stops believing its own
 // lock: three of the intervals the master announces.
 unsigned long PTPBase::syncReceiptTimeoutMillis() const
@@ -710,32 +704,22 @@ unsigned long PTPBase::syncReceiptTimeoutMillis() const
 void PTPBase::syncReceiptLost()
 {
     syncReceiptValid = false;
-    servo.lockCount = 0;
+    // While the reference on the pin holds the clock, the lock is on that, and
+    // what the network does says nothing about it.
+    if (!externalReferenceLive())
+    {
+        servo.lockCount = 0;
+    }
 
-    syncCycleActive = false;
-    syncPairMatched = false;
-    requestOutstanding = false;
-    delayResponseSeen = false;
-    delayRequestPending = false;
-
-    t1updated = false;
-    t2updated = false;
-    t3updated = false;
-    t4updated = false;
-    t5updated = false;
-    t6updated = false;
-
-    // The timestamps themselves, not only the flags: setT1 works out
-    // whether the previous pair is usable from t1last and t2last, so
-    // leaving them behind would have the first exchange after the gap
-    // measured against timestamps taken before it.
-    t1 = -1;
-    t1last = -1;
-    t2 = -1;
-    t2last = -1;
-    t2new = -1;
-    t1lastvalid = false;
-    t2lastvalid = false;
+    // The timestamps with the flags: leaving them behind would have the first
+    // exchange after the gap measured against timestamps taken before it.
+    syncExchange = SyncExchange();
+    // Peer to peer the exchange is with the neighbour, whom the master's
+    // silence does not concern.
+    if (!p2p)
+    {
+        delayExchange = DelayExchange();
+    }
 }
 
 // The interval the requests go out at: the one the master asks for end to

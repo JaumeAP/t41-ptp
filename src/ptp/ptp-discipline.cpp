@@ -126,16 +126,16 @@ void PTPBase::adjustFrequency(double nsps)
 void PTPBase::stepClock(NanoTime step)
 {
     qindesign::network::EthernetIEEE1588.offsetTimer(step);
-    t2new += step;
-    t2read += step;
-    if (delayRequestPending || (p2p && requestOutstanding))
+    syncExchange.t2 += step;
+    syncExchange.t2new += step;
+    if (delayExchange.departureAwaited || (p2p && delayExchange.answerAwaited))
     {
-        abandonDelayRequest();
+        delayExchange = DelayExchange();
     }
     peerResponsePending = false;
 }
 
-NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
+t41ptp::ServoOutcome PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
 {
     // What to do comes from ptp-servo.h, which is arithmetic over plain
     // numbers and runs on a host; this function is what touches the
@@ -167,7 +167,7 @@ NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
 
         Serial.printf("T2diff:%f T1diff:%f\n", static_cast<double>(localDiff),
                       static_cast<double>(refDiff));
-        Serial.printf("T2-T1:%d T4-T3:%d\n", (int)(t2 - t1), (int)(t4 - t3));
+        Serial.printf("T2-T1:%d\n", (int)(syncExchange.t2 - syncExchange.t1));
         Serial.printf("Delay:%dns ", (int)currentDelay);
         Serial.printf("Offset:%dns ", (int)currentOffset);
         Serial.printf("Drift:%dns \n", (int)outcome.measuredDriftNsps);
@@ -213,7 +213,7 @@ NanoTime PTPBase::updateController(NanoTime refDiff, NanoTime localDiff)
         Serial.println();
     }
 
-    return outcome.offsetCorrectionNs;
+    return outcome;
 }
 
 int PTPBase::getLockCount() const
@@ -228,8 +228,13 @@ int PTPBase::getLockCount() const
 // arrive after a newer Sync has already moved them.
 void PTPBase::updateDelay()
 {
-    const NanoTime sample = p2p ? (((t6 - t3) - (t5 - t4)) / 2)
-                                : (((t4 - requestT1) - (t3 - requestT2)) / 2);
+    const DelayExchange &x = delayExchange;
+    const NanoTime sample = p2p ? (((x.t6 - x.t3) - (x.t5 - x.t4)) / 2)
+                                : (((x.t4 - x.t1) - (x.t3 - x.t2)) / 2);
+    if (logging)
+    {
+        Serial.printf("T4-T3:%d\n", (int)(x.t4 - x.t3));
+    }
     // A rejected sample says nothing about the path, so neither the
     // measurement nor the flag moves. delayValid was set either way
     // before: with the first exchange of a port giving a negative delay
@@ -251,12 +256,16 @@ void PTPBase::updateTimer()
     {
         Serial.println("NEW DATA");
     }
-    currentOffset = (t2 - t1) - currentDelay + (p2p ? peerOffsetCorrection : timestampOffset);
+    SyncExchange &x = syncExchange;
+    currentOffset = (x.t2 - x.t1) - currentDelay + (p2p ? peerOffsetCorrection : timestampOffset);
 
-    // T2 moves with the clock: it is a reading of the timer this
-    // measurement has just stepped, and the next Sync measures its step
-    // against it.
-    t2 += updateController(t1 - t1last, t2 - t2last);
+    // A step has moved t2 already, with everything else that was read off the
+    // timer. Only what is left to the rate is kept for the next pair.
+    const t41ptp::ServoOutcome outcome = updateController(x.t1 - x.t1last, x.t2 - x.t2last);
+    if (!outcome.stepClock)
+    {
+        x.fineCorrection = outcome.offsetCorrectionNs;
+    }
 }
 
 void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
@@ -270,7 +279,8 @@ void PTPBase::updatePPS(NanoTime refNow, NanoTime refLast, NanoTime localNow,
     // until the next completed delay exchange was short by the whole path
     // delay, and getDelay() reported no path at all in the meantime.
     currentOffset = (localNow - refNow) + ppsOffset;
-    const NanoTime correction = updateController(refNow - refLast, localNow - localLast);
+    const NanoTime correction =
+        updateController(refNow - refLast, localNow - localLast).offsetCorrectionNs;
     if (correction == 0)
     {
         return;

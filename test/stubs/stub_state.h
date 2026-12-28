@@ -65,6 +65,7 @@ struct StubState
     unsigned long millisNow = 0;
     uint32_t randomValue = 0;
     std::vector<uint32_t> randomBounds;
+    std::vector<uint32_t> randomSeeds;
 
     // Layer 2 transport.
     // Multicast MAC filters the library asked for: address and whether it
